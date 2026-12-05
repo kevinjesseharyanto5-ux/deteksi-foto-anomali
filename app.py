@@ -12,7 +12,7 @@ import random
 
 # --- KONFIGURASI ---
 # GANTI DENGAN ID FILE GOOGLE DRIVE ANDA (Lihat petunjuk di bawah)
-GDRIVE_MODEL_ID = "MASUKKAN_ID_FILE_DRIVE_ANDA_DISINI" 
+GDRIVE_MODEL_ID = "1whizQYpbOhyvsPejGwb9i2iW6u3Q6iAl" 
 MODEL_PATH = "model_percobaan.h5"
 
 @st.cache_resource
