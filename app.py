@@ -19,7 +19,6 @@ st.set_page_config(page_title="AI Deteksi Anomali Foto", page_icon="🔍", layou
 # --- KONFIGURASI MODEL & DRIVE ---
 GDRIVE_MODEL_ID = "1whizQYpbOhyvsPejGwb9i2iW6u3Q6iAl"
 MODEL_PATH = "model_percobaan.h5"
-FOLDER_ID = "1JKEXzZaqoCR-BZEvSqwQ-UwUIczmql0" # ID Folder Model_AI di Google Drive
 
 @st.cache_resource
 def download_and_load_model():
@@ -71,7 +70,7 @@ if uploaded_file:
     if st.button("🚀 Mulai Analisis AI"):
         df = pd.read_excel(uploaded_file)
         
-        # PERBAIKAN: Hanya mencari kolom yang mengandung "Foto Nasabah"
+        # Mencari kolom yang mengandung "Foto Nasabah"
         kolom_foto = next((c for c in df.columns if "Foto Nasabah" in str(c) or ("Foto" in str(c) and "Nasabah" in str(c))), None)
         
         if not kolom_foto:
@@ -185,18 +184,19 @@ if st.session_state.df_hasil is not None:
                     )
                     service = build('drive', 'v3', credentials=creds)
                     
-                    # 1. Buat file baru di folder Model_AI (ID: FOLDER_ID)
-                    file_metadata = {'name': 'model_percobaan.h5', 'parents': [FOLDER_ID]}
+                    # 1. Buat file baru (tanpa parents) di root Drive robot
+                    file_metadata = {'name': 'model_percobaan.h5'}
                     media = MediaFileUpload(local_model_path, mimetype='application/octet-stream')
                     new_file = service.files().create(body=file_metadata, media_body=media, fields='id').execute()
                     
-                    # 2. Hapus file lama berdasarkan ID (jika ada) agar tidak duplikat
+                    # 2. Hapus file lama Anda yang ada di folder Model_AI (jika ada)
                     try:
                         service.files().delete(fileId=GDRIVE_MODEL_ID).execute()
                     except:
-                        pass # Abaikan jika file lama sudah tidak ada
+                        pass
                     
                     st.success(f"✅ Model BARU berhasil disimpan permanen ke Google Drive! (ID Baru: {new_file['id']})")
+                    st.info("File baru tersimpan di folder utama Google Drive robot. Anda bisa memindahkannya ke folder Model_AI secara manual.")
                 except Exception as e:
                     st.error(f"❌ Gagal menyimpan ke Drive: {e}")
             else:
