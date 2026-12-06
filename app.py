@@ -52,32 +52,33 @@ if 'df_anomali_data' not in st.session_state:
     st.session_state.df_anomali_data = None
 if 'df_tebus_gadai' not in st.session_state:
     st.session_state.df_tebus_gadai = None
+if 'menu' not in st.session_state:
+    st.session_state.menu = "Upload & Mulai Analisis"
 
 # --- SIDEBAR ---
 with st.sidebar:
     st.image("https://cdn-icons-png.flaticon.com/512/3972/3972347.png", width=100)
     st.markdown("### Panel Kontrol")
     st.info("Aplikasi ini mendeteksi anomali foto (CNN), anomali data transaksi, dan indikasi tebus gadai fiktif.")
-    st.divider()
-    st.markdown("**Status Sistem:**")
-    if model_cnn:
-        st.success("✅ AI Model Aktif (dari Supabase)")
-    else:
-        st.error("❌ AI Model Gagal Dimuat")
     
     st.divider()
     
-    # MENU NAVIGASI
-    menu = st.radio(
-        "Pilih Halaman:",
-        ["Upload & Mulai Analisis", "Hasil Analisis Foto", "Anomali Data", "Tebus Gadai Fiktif"]
-    )
+    # MENU NAVIGASI DENGAN TOMBOL
+    st.markdown("**Navigasi Halaman:**")
+    if st.button("📂 Upload & Mulai Analisis", use_container_width=True):
+        st.session_state.menu = "Upload & Mulai Analisis"
+    if st.button("📊 Hasil Analisis Foto", use_container_width=True):
+        st.session_state.menu = "Hasil Analisis Foto"
+    if st.button("📋 Anomali Data", use_container_width=True):
+        st.session_state.menu = "Anomali Data"
+    if st.button("🔄 Tebus Gadai Fiktif", use_container_width=True):
+        st.session_state.menu = "Tebus Gadai Fiktif"
 
 # --- KONTEN UTAMA ---
 st.markdown('<p class="main-header">🔍 Sistem Deteksi Anomali Foto Nasabah</p>', unsafe_allow_html=True)
 st.markdown('<p class="sub-header">Mendeteksi anomali foto, data transaksi, dan indikasi tebus gadai.</p>', unsafe_allow_html=True)
 
-if menu == "Upload & Mulai Analisis":
+if st.session_state.menu == "Upload & Mulai Analisis":
     with st.container():
         st.markdown("#### 📂 Upload Data")
         uploaded_file = st.file_uploader("Pilih file Excel (REPORT BOOKING.xlsx atau BOOKING RINGROAD.xlsx)", type=["xlsx"], label_visibility="collapsed")
@@ -242,7 +243,7 @@ if menu == "Upload & Mulai Analisis":
                 st.balloons()
                 st.success(f"🎉 Seluruh Analisis Selesai dalam {total_time:.2f} detik!")
 
-elif menu == "Hasil Analisis Foto":
+elif st.session_state.menu == "Hasil Analisis Foto":
     if st.session_state.df_hasil is None:
         st.warning("Silakan lakukan analisis terlebih dahulu di halaman 'Upload & Mulai Analisis'.")
     else:
@@ -335,7 +336,7 @@ elif menu == "Hasil Analisis Foto":
                 else:
                     st.warning("Belum ada data yang dicentang.")
 
-elif menu == "Anomali Data":
+elif st.session_state.menu == "Anomali Data":
     if st.session_state.df_anomali_data is None:
         st.warning("Silakan lakukan analisis terlebih dahulu di halaman 'Upload & Mulai Analisis'.")
     else:
@@ -347,7 +348,7 @@ elif menu == "Anomali Data":
             st.warning(f"Ditemukan {len(df_anomali_data)} baris dengan anomali data transaksi.")
             st.dataframe(df_anomali_data, use_container_width=True)
 
-elif menu == "Tebus Gadai Fiktif":
+elif st.session_state.menu == "Tebus Gadai Fiktif":
     if st.session_state.df_tebus_gadai is None:
         st.warning("Silakan lakukan analisis terlebih dahulu di halaman 'Upload & Mulai Analisis'.")
     else:
@@ -357,7 +358,6 @@ elif menu == "Tebus Gadai Fiktif":
             st.success("Tidak ada indikasi tebus gadai fiktif yang terdeteksi. 🎉")
         else:
             st.warning(f"Ditemukan {len(df_tebus_gadai)} indikasi tebus gadai fiktif.")
-            # Tampilkan tabel dengan kolom foto
             st.dataframe(
                 df_tebus_gadai,
                 column_config={
