@@ -7,28 +7,31 @@ from io import BytesIO
 import tensorflow as tf
 from tensorflow.keras.models import load_model
 import os
-import gdown
 import random
-from google.oauth2 import service_account
-from googleapiclient.discovery import build
-from googleapiclient.http import MediaFileUpload
+from supabase import create_client
 
 # --- KONFIGURASI HALAMAN ---
 st.set_page_config(page_title="AI Deteksi Anomali Foto", page_icon="🔍", layout="wide")
 
-# --- KONFIGURASI MODEL & DRIVE ---
-GDRIVE_MODEL_ID = "1whizQYpbOhyvsPejGwb9i2iW6u3Q6iAl"
-MODEL_PATH = "model_percobaan.h5"
+# --- KONFIGURASI SUPABASE ---
+SUPABASE_URL = st.secrets["SUPABASE_URL"]
+SUPABASE_KEY = st.secrets["SUPABASE_KEY"]
+BUCKET_NAME = "model-ai"
+FILE_NAME = "model_percobaan.h5"
+
+# Inisialisasi Supabase
+supabase = create_client(SUPABASE_URL, SUPABASE_KEY)
 
 @st.cache_resource
 def download_and_load_model():
-    if not os.path.exists(MODEL_PATH):
-        url = f'https://drive.google.com/uc?id={GDRIVE_MODEL_ID}'
-        gdown.download(url, MODEL_PATH, quiet=False)
     try:
-        return load_model(MODEL_PATH)
+        # Coba unduh model dari Supabase
+        res = supabase.storage.from_(BUCKET_NAME).download(FILE_NAME)
+        with open(FILE_NAME, 'wb') as f:
+            f.write(res)
+        return load_model(FILE_NAME)
     except Exception as e:
-        st.error(f"Gagal memuat model: {e}")
+        st.error(f"Gagal memuat model dari Supabase: {e}. Pastikan model sudah diunggah ke bucket.")
         return None
 
 # --- CUSTOM CSS ---
@@ -51,7 +54,7 @@ with st.sidebar:
     st.divider()
     st.markdown("**Status Sistem:**")
     if model_cnn:
-        st.success("✅ AI Model Aktif")
+        st.success("✅ AI Model Aktif (dari Supabase)")
     else:
         st.error("❌ AI Model Gagal Dimuat")
 
@@ -70,16 +73,12 @@ if uploaded_file:
     if st.button("🚀 Mulai Analisis AI"):
         df = pd.read_excel(uploaded_file)
         
-        # Mencari kolom yang mengandung "Foto Nasabah"
-        kolom_foto = next((c for c in df.columns if "Foto Nasabah" in str(c) or ("Foto" in str(c) and "Nasabah" in str(c))), None)
+        kolom_foto = next((c for c in df.columns if "Foto Nasabah" in str(c)), None)
+        kolom_status = next((c for c in df.columns if "Status" in str(c) and "Aplikasi" in str(c)), None)
         
         if not kolom_foto:
-            st.error("Kolom 'Foto Nasabah' tidak ditemukan di file Excel Anda. Pastikan nama kolomnya persis 'Foto Nasabah'.")
+            st.error("Kolom 'Foto Nasabah' tidak ditemukan di file Excel Anda.")
         else:
-            kolom_status = next((c for c in df.columns if "Status" in str(c) and "Aplikasi" in str(c)), None)
-            kolom_kode = next((c for c in df.columns if "Kode" in str(c) and "Produk" in str(c)), "Kode Produk")
-            kolom_nama = next((c for c in df.columns if "Nama" in str(c) and "Customer" in str(c)), "Nama Customer")
-            
             results = []
             progress_bar = st.progress(0)
             status_text = st.empty()
@@ -112,7 +111,7 @@ if uploaded_file:
 if st.session_state.df_hasil is not None:
     df = st.session_state.df_hasil
     
-    kolom_foto = next((c for c in df.columns if "Foto Nasabah" in str(c) or ("Foto" in str(c) and "Nasabah" in str(c))), "Foto Nasabah")
+    kolom_foto = next((c for c in df.columns if "Foto Nasabah" in str(c)), "Foto Nasabah")
     kolom_kode = next((c for c in df.columns if "Kode" in str(c) and "Produk" in str(c)), "Kode Produk")
     kolom_nama = next((c for c in df.columns if "Nama" in str(c) and "Customer" in str(c)), "Nama Customer")
     
@@ -149,7 +148,7 @@ if st.session_state.df_hasil is not None:
         )
         
         st.markdown("---")
-        if st.button("💾 Simpan Koreksi & Update Model ke Google Drive"):
+        if st.button("💾 Simpan Koreksi & Update Model ke Cloud"):
             baris_normal = edited_df[edited_df["Pilih Normal"] == True]
             
             if len(baris_normal) > 0:
@@ -173,32 +172,21 @@ if st.session_state.df_hasil is not None:
                 for images, labels in train_ds.take(1):
                     model_cnn.fit(images, labels, epochs=1, verbose=0)
                 
-                st.info("Mengunggah model baru ke Google Drive...")
+                st.info("Mengunggah model baru ke Supabase...")
                 try:
                     local_model_path = "model_percobaan.h5"
                     model_cnn.save(local_model_path)
                     
-                    creds_dict = dict(st.secrets["gcp_service_account"])
-                    creds = service_account.Credentials.from_service_account_info(
-                        creds_dict, scopes=['https://www.googleapis.com/auth/drive']
-                    )
-                    service = build('drive', 'v3', credentials=creds)
+                    with open(local_model_path, 'rb') as f:
+                        supabase.storage.from_(BUCKET_NAME).upload(
+                            path=FILE_NAME,
+                            file=f,
+                            file_options={"upsert": "true"}
+                        )
                     
-                    # 1. Buat file baru (tanpa parents) di root Drive robot
-                    file_metadata = {'name': 'model_percobaan.h5'}
-                    media = MediaFileUpload(local_model_path, mimetype='application/octet-stream')
-                    new_file = service.files().create(body=file_metadata, media_body=media, fields='id').execute()
-                    
-                    # 2. Hapus file lama Anda yang ada di folder Model_AI (jika ada)
-                    try:
-                        service.files().delete(fileId=GDRIVE_MODEL_ID).execute()
-                    except:
-                        pass
-                    
-                    st.success(f"✅ Model BARU berhasil disimpan permanen ke Google Drive! (ID Baru: {new_file['id']})")
-                    st.info("File baru tersimpan di folder utama Google Drive robot. Anda bisa memindahkannya ke folder Model_AI secara manual.")
+                    st.success("✅ Model BARU berhasil disimpan permanen ke Supabase!")
                 except Exception as e:
-                    st.error(f"❌ Gagal menyimpan ke Drive: {e}")
+                    st.error(f"❌ Gagal menyimpan ke Supabase: {e}")
             else:
                 st.warning("Belum ada data yang dicentang.")
                     
