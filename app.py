@@ -19,13 +19,11 @@ SUPABASE_KEY = st.secrets["SUPABASE_KEY"]
 BUCKET_NAME = "model-ai"
 FILE_NAME = "model_percobaan.h5"
 
-# Inisialisasi Supabase
 supabase = create_client(SUPABASE_URL, SUPABASE_KEY)
 
 @st.cache_resource
 def download_and_load_model():
     try:
-        # Coba unduh model dari Supabase
         res = supabase.storage.from_(BUCKET_NAME).download(FILE_NAME)
         with open(FILE_NAME, 'wb') as f:
             f.write(res)
@@ -50,7 +48,7 @@ model_cnn = download_and_load_model()
 with st.sidebar:
     st.image("https://cdn-icons-png.flaticon.com/512/3972/3972347.png", width=100)
     st.markdown("### Panel Kontrol")
-    st.info("Aplikasi ini menggunakan AI (CNN) untuk mendeteksi anomali foto nasabah.")
+    st.info("Aplikasi ini menggunakan AI (CNN) untuk mendeteksi anomali foto nasabah dan aturan data untuk anomali transaksi.")
     st.divider()
     st.markdown("**Status Sistem:**")
     if model_cnn:
@@ -60,20 +58,80 @@ with st.sidebar:
 
 # --- KONTEN UTAMA ---
 st.markdown('<p class="main-header">🔍 Sistem Deteksi Anomali Foto Nasabah</p>', unsafe_allow_html=True)
-st.markdown('<p class="sub-header">Mendeteksi foto Blank, Buram, dan Re-photo (Layar) menggunakan Kecerdasan Buatan.</p>', unsafe_allow_html=True)
+st.markdown('<p class="sub-header">Mendeteksi anomali foto (Blank, Buram, Re-photo) dan anomali data transaksi (LTV, OVD, Status, dll).</p>', unsafe_allow_html=True)
 
 if 'df_hasil' not in st.session_state:
     st.session_state.df_hasil = None
 
 with st.container():
     st.markdown("#### 📂 Upload Data")
-    uploaded_file = st.file_uploader("Pilih file Excel (REPORT BOOKING.xlsx)", type=["xlsx"], label_visibility="collapsed")
+    uploaded_file = st.file_uploader("Pilih file Excel (REPORT BOOKING.xlsx atau BOOKING RINGROAD.xlsx)", type=["xlsx"], label_visibility="collapsed")
 
 if uploaded_file:
-    if st.button("🚀 Mulai Analisis AI"):
+    if st.button("🚀 Mulai Analisis"):
         df = pd.read_excel(uploaded_file)
         
-        kolom_foto = next((c for c in df.columns if "Foto Nasabah" in str(c)), None)
+        # --- 1. CEK ANOMALI DATA (Rule-Based) ---
+        anomali_data = []
+        for index, row in df.iterrows():
+            alasan = []
+            
+            # Cek LTV > 90%
+            try:
+                ltv = float(row.get("LTV", 0))
+                if ltv > 90:
+                    alasan.append(f"LTV Tinggi ({ltv}%)")
+            except:
+                pass
+            
+            # Cek OVD < -90
+            try:
+                ovd = float(row.get("OVD", 0))
+                if ovd < -90:
+                    alasan.append(f"OVD Berat ({ovd} hari)")
+            except:
+                pass
+            
+            # Cek Tanggal (Logika Waktu)
+            try:
+                tgl_register = pd.to_datetime(row.get("Tgl Register"), errors='coerce')
+                tgl_cair = pd.to_datetime(row.get("Tgl Cair"), errors='coerce')
+                tgl_lunas = pd.to_datetime(row.get("Tgl Pelunasan"), errors='coerce')
+                if pd.notna(tgl_register) and pd.notna(tgl_cair) and tgl_cair < tgl_register:
+                    alasan.append("Tgl Cair < Tgl Register")
+                if pd.notna(tgl_cair) and pd.notna(tgl_lunas) and tgl_lunas < tgl_cair:
+                    alasan.append("Tgl Pelunasan < Tgl Cair")
+            except:
+                pass
+            
+            # Cek Status Aplikasi Kosong
+            try:
+                status = str(row.get("Status Aplikasi", "")).strip()
+                if status == "" or status.lower() == "nan":
+                    alasan.append("Status Aplikasi Kosong")
+            except:
+                pass
+                
+            # Cek Foto Nasabah Kosong
+            try:
+                foto = str(row.get("Foto Nasabah", "")).strip()
+                if foto == "" or foto.lower() == "nan":
+                    alasan.append("Foto Nasabah Kosong")
+            except:
+                pass
+            
+            if alasan:
+                anomali_data.append({
+                    "Baris": index + 2,
+                    "Nama Customer": row.get("Nama Customer", "-"),
+                    "Kode Produk": row.get("Kode Produk", "-"),
+                    "Alasan Anomali Data": ", ".join(alasan)
+                })
+        
+        df_anomali_data = pd.DataFrame(anomali_data)
+        
+        # --- 2. CEK ANOMALI FOTO (AI CNN) ---
+        kolom_foto = next((c for c in df.columns if "Foto Nasabah" in str(c) or ("Foto" in str(c) and "Nasabah" in str(c))), None)
         kolom_status = next((c for c in df.columns if "Status" in str(c) and "Aplikasi" in str(c)), None)
         
         if not kolom_foto:
@@ -105,18 +163,20 @@ if uploaded_file:
             
             df["Status Foto"] = results
             st.session_state.df_hasil = df
+            st.session_state.df_anomali_data = df_anomali_data
             status_text.text("Analisis Selesai!")
             st.success("Analisis berhasil diselesaikan.")
 
+# --- MENAMPILKAN HASIL ---
 if st.session_state.df_hasil is not None:
     df = st.session_state.df_hasil
-    
-    kolom_foto = next((c for c in df.columns if "Foto Nasabah" in str(c)), "Foto Nasabah")
+    df_anomali_data = st.session_state.df_anomali_data
+    kolom_foto = next((c for c in df.columns if "Foto Nasabah" in str(c) or ("Foto" in str(c) and "Nasabah" in str(c))), "Foto Nasabah")
     kolom_kode = next((c for c in df.columns if "Kode" in str(c) and "Produk" in str(c)), "Kode Produk")
     kolom_nama = next((c for c in df.columns if "Nama" in str(c) and "Customer" in str(c)), "Nama Customer")
     
-    st.divider()
-    
+    # --- TAB 1: HASIL ANALISIS FOTO ---
+    st.header("📊 Hasil Analisis Foto")
     total_data = len(df)
     total_anomali = len(df[df["Status Foto"] == "ANOMALI"])
     total_normal = len(df[df["Status Foto"] == "NORMAL"])
@@ -127,7 +187,7 @@ if st.session_state.df_hasil is not None:
     col3.metric("Foto Anomali", total_anomali, delta="Perlu Cek", delta_color="inverse")
     
     st.divider()
-    st.markdown("### ⚠️ Daftar Baris yang Anomali & Koreksi")
+    st.subheader("⚠️ Daftar Baris Foto yang Anomali & Koreksi")
     
     df_anomali = df[(df["Status Foto"] != "NORMAL") & (df["Status Foto"] != "DIABAIKAN (Extend)")].copy()
     
@@ -189,13 +249,25 @@ if st.session_state.df_hasil is not None:
                     st.error(f"❌ Gagal menyimpan ke Supabase: {e}")
             else:
                 st.warning("Belum ada data yang dicentang.")
-                    
+    
+    st.divider()
+    
+    # --- TAB 2: HASIL ANALISIS DATA ---
+    st.header("📋 Hasil Analisis Data (Anomali Transaksi)")
+    if len(df_anomali_data) == 0:
+        st.success("Tidak ada anomali data transaksi yang terdeteksi. 🎉")
+    else:
+        st.warning(f"Ditemukan {len(df_anomali_data)} baris dengan anomali data transaksi.")
+        st.dataframe(df_anomali_data, use_container_width=True)
+
+    # Tombol Download
     st.divider()
     output = BytesIO()
     with pd.ExcelWriter(output, engine='openpyxl') as writer:
-        df.to_excel(writer, index=False)
+        df.to_excel(writer, index=False, sheet_name='Hasil_Analisis')
+        df_anomali_data.to_excel(writer, index=False, sheet_name='Anomali_Data')
     st.download_button(
-        label="📥 Download Excel Hasil",
+        label="📥 Download Excel Hasil (Foto & Data)",
         data=output.getvalue(),
         file_name="Hasil_Deteksi_AI.xlsx",
         mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
