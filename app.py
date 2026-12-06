@@ -9,7 +9,7 @@ from tensorflow.keras.models import load_model
 import os
 import random
 from supabase import create_client
-import time  # Tambahan untuk estimasi waktu
+import time
 
 # --- KONFIGURASI HALAMAN ---
 st.set_page_config(page_title="AI Deteksi Anomali Foto", page_icon="🔍", layout="wide")
@@ -45,6 +45,14 @@ st.markdown("""
 
 model_cnn = download_and_load_model()
 
+# --- INISIALISASI SESSION STATE (PENTING) ---
+if 'df_hasil' not in st.session_state:
+    st.session_state.df_hasil = None
+if 'df_anomali_data' not in st.session_state:
+    st.session_state.df_anomali_data = None
+if 'df_tebus_gadai' not in st.session_state:
+    st.session_state.df_tebus_gadai = None
+
 # --- SIDEBAR ---
 with st.sidebar:
     st.image("https://cdn-icons-png.flaticon.com/512/3972/3972347.png", width=100)
@@ -60,11 +68,6 @@ with st.sidebar:
 # --- KONTEN UTAMA ---
 st.markdown('<p class="main-header">🔍 Sistem Deteksi Anomali Foto Nasabah</p>', unsafe_allow_html=True)
 st.markdown('<p class="sub-header">Mendeteksi anomali foto, data transaksi, dan indikasi tebus gadai.</p>', unsafe_allow_html=True)
-
-if 'df_hasil' not in st.session_state:
-    st.session_state.df_hasil = None
-    st.session_state.df_anomali_data = None
-    st.session_state.df_tebus_gadai = None
 
 with st.container():
     st.markdown("#### 📂 Upload Data")
@@ -172,14 +175,21 @@ if uploaded_file:
             
             start_time = time.time()
             
+            # Batasi analisis foto agar tidak terlalu lama (misal 50 foto pertama)
+            MAX_FOTO = 50
+            total_dianalisis = min(len(df), MAX_FOTO)
+            
             for index, row in df.iterrows():
-                status_text.text(f"Menganalisis foto {index + 1} dari {len(df)}...")
+                if index >= MAX_FOTO:
+                    results.append("TIDAK DIANALISIS (Batas)")
+                    continue
                 
-                # Estimasi waktu
+                status_text.text(f"Menganalisis foto {index + 1} dari {total_dianalisis}...")
+                
                 elapsed_time = time.time() - start_time
                 if index > 0:
                     avg_time = elapsed_time / (index + 1)
-                    remaining = (len(df) - (index + 1)) * avg_time
+                    remaining = (total_dianalisis - (index + 1)) * avg_time
                     time_text.text(f"Estimasi sisa waktu: {remaining:.0f} detik")
                 
                 status_app = str(row[kolom_status]).lower() if kolom_status else ""
@@ -198,7 +208,7 @@ if uploaded_file:
                     except:
                         results.append("ERROR")
                 
-                progress_bar.progress((index + 1) / len(df))
+                progress_bar.progress((index + 1) / total_dianalisis)
             
             status_text.text("Analisis Selesai!")
             time_text.empty()
@@ -231,7 +241,7 @@ if st.session_state.df_hasil is not None:
     st.divider()
     st.subheader("⚠️ Daftar Baris Foto yang Anomali & Koreksi")
     
-    df_anomali = df[(df["Status Foto"] != "NORMAL") & (df["Status Foto"] != "DIABAIKAN (Extend)")].copy()
+    df_anomali = df[(df["Status Foto"] != "NORMAL") & (df["Status Foto"] != "DIABAIKAN (Extend)") & (df["Status Foto"] != "TIDAK DIANALISIS (Batas)")].copy()
     
     if len(df_anomali) == 0:
         st.success("Luar biasa! Tidak ada foto anomali yang terdeteksi. 🎉")
@@ -296,7 +306,7 @@ if st.session_state.df_hasil is not None:
     
     # --- TAB 2: HASIL ANALISIS DATA ---
     st.header("📋 Hasil Analisis Data (Anomali Transaksi)")
-    if len(df_anomali_data) == 0:
+    if df_anomali_data is None or len(df_anomali_data) == 0:
         st.success("Tidak ada anomali data transaksi yang terdeteksi. 🎉")
     else:
         st.warning(f"Ditemukan {len(df_anomali_data)} baris dengan anomali data transaksi.")
@@ -305,7 +315,7 @@ if st.session_state.df_hasil is not None:
     # --- TAB 3: HASIL CEK TEBUS GADAI ---
     st.divider()
     st.header("🔄 Hasil Cek Tebus Gadai (Fiktif)")
-    if len(df_tebus_gadai) == 0:
+    if df_tebus_gadai is None or len(df_tebus_gadai) == 0:
         st.success("Tidak ada indikasi tebus gadai fiktif yang terdeteksi. 🎉")
     else:
         st.warning(f"Ditemukan {len(df_tebus_gadai)} indikasi tebus gadai fiktif.")
@@ -316,8 +326,10 @@ if st.session_state.df_hasil is not None:
     output = BytesIO()
     with pd.ExcelWriter(output, engine='openpyxl') as writer:
         df.to_excel(writer, index=False, sheet_name='Hasil_Analisis')
-        df_anomali_data.to_excel(writer, index=False, sheet_name='Anomali_Data')
-        df_tebus_gadai.to_excel(writer, index=False, sheet_name='Tebus_Gadai')
+        if df_anomali_data is not None:
+            df_anomali_data.to_excel(writer, index=False, sheet_name='Anomali_Data')
+        if df_tebus_gadai is not None:
+            df_tebus_gadai.to_excel(writer, index=False, sheet_name='Tebus_Gadai')
     st.download_button(
         label="📥 Download Excel Hasil (Foto, Data, Tebus Gadai)",
         data=output.getvalue(),
