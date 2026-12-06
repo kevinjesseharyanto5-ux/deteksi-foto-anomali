@@ -62,6 +62,7 @@ st.markdown('<p class="sub-header">Mendeteksi anomali foto (Blank, Buram, Re-pho
 
 if 'df_hasil' not in st.session_state:
     st.session_state.df_hasil = None
+    st.session_state.df_anomali_data = None
 
 with st.container():
     st.markdown("#### 📂 Upload Data")
@@ -84,11 +85,13 @@ if uploaded_file:
             except:
                 pass
             
-            # Cek OVD < -90
+            # Cek OVD > 0 (Tunggakan)
             try:
                 ovd = float(row.get("OVD", 0))
-                if ovd < -90:
-                    alasan.append(f"OVD Berat ({ovd} hari)")
+                if ovd > 0:
+                    alasan.append(f"Tunggakan ({ovd} hari)")
+                elif ovd < -365: # OVD negatif terlalu besar (lebih dari 1 tahun belum jatuh tempo)
+                    alasan.append(f"OVD Tidak Wajar ({ovd} hari)")
             except:
                 pass
             
