@@ -9,7 +9,6 @@ from tensorflow.keras.models import load_model
 import os
 import gdown
 import random
-import json
 from google.oauth2 import service_account
 from googleapiclient.discovery import build
 from googleapiclient.http import MediaFileUpload
@@ -20,7 +19,6 @@ st.set_page_config(page_title="AI Deteksi Anomali Foto", page_icon="🔍", layou
 # --- KONFIGURASI MODEL & DRIVE ---
 GDRIVE_MODEL_ID = "1whizQYpbOhyvsPejGwb9i2iW6u3Q6iAl"
 MODEL_PATH = "model_percobaan.h5"
-GDRIVE_FILE_ID = GDRIVE_MODEL_ID
 
 @st.cache_resource
 def download_and_load_model():
@@ -74,6 +72,10 @@ if uploaded_file:
         kolom_foto = next((c for c in df.columns if "Foto Nasabah" in str(c)), None)
         kolom_status = next((c for c in df.columns if "Status Aplikasi" in str(c)), None)
         
+        # Mencari kolom kode dan nama untuk ditampilkan
+        kolom_kode = next((c for c in df.columns if "Kode" in str(c) and "Produk" in str(c)), "Kode Produk")
+        kolom_nama = next((c for c in df.columns if "Nama" in str(c) and "Customer" in str(c)), "Nama Customer")
+        
         results = []
         progress_bar = st.progress(0)
         status_text = st.empty()
@@ -105,7 +107,10 @@ if uploaded_file:
 
 if st.session_state.df_hasil is not None:
     df = st.session_state.df_hasil
-    kolom_foto = next((c for c in df.columns if "Foto Nasabah" in str(c)), None)
+    
+    kolom_foto = next((c for c in df.columns if "Foto Nasabah" in str(c)), "Foto Nasabah")
+    kolom_kode = next((c for c in df.columns if "Kode" in str(c) and "Produk" in str(c)), "Kode Produk")
+    kolom_nama = next((c for c in df.columns if "Nama" in str(c) and "Customer" in str(c)), "Nama Customer")
     
     st.divider()
     
@@ -129,7 +134,7 @@ if st.session_state.df_hasil is not None:
         df_anomali["Pilih Normal"] = False
         
         edited_df = st.data_editor(
-            df_anomali[["Kode Produk", "Nama Customer", kolom_foto, "Status Foto", "Pilih Normal"]],
+            df_anomali[[kolom_kode, kolom_nama, kolom_foto, "Status Foto", "Pilih Normal"]],
             column_config={
                 kolom_foto: st.column_config.ImageColumn("Preview Foto", width="medium"),
                 "Status Foto": st.column_config.TextColumn("Status AI", width="medium"),
@@ -166,22 +171,36 @@ if st.session_state.df_hasil is not None:
                 
                 st.info("Mengunggah model baru ke Google Drive...")
                 try:
+                    # 1. Simpan model sementara
+                    local_model_path = "model_percobaan.h5"
+                    model_cnn.save(local_model_path)
+                    
+                    # 2. Login ke Google Drive
                     creds_dict = dict(st.secrets["gcp_service_account"])
                     creds = service_account.Credentials.from_service_account_info(
                         creds_dict, scopes=['https://www.googleapis.com/auth/drive']
                     )
                     service = build('drive', 'v3', credentials=creds)
                     
-                    local_model_path = "model_percobaan.h5"
-                    model_cnn.save(local_model_path)
+                    # 3. Cari file lama di Drive berdasarkan nama
+                    results = service.files().list(q="name='model_percobaan.h5'", fields="files(id)").execute()
+                    items = results.get('files', [])
                     
+                    if items:
+                        # Jika ada file lama, hapus dulu
+                        old_id = items[0]['id']
+                        service.files().delete(fileId=old_id).execute()
+                    
+                    # 4. Upload file baru
+                    file_metadata = {'name': 'model_percobaan.h5'}
                     media = MediaFileUpload(local_model_path, mimetype='application/octet-stream')
-                    service.files().update(fileId=GDRIVE_FILE_ID, media_body=media).execute()
+                    new_file = service.files().create(body=file_metadata, media_body=media, fields='id').execute()
                     
-                    st.success("✅ Model BARU berhasil disimpan permanen ke Google Drive!")
+                    st.success(f"✅ Model BARU berhasil disimpan permanen ke Google Drive! (ID Baru: {new_file['id']})")
+                    st.info("Catatan: Jika ID berubah, perbarui variabel GDRIVE_MODEL_ID di kode GitHub untuk menggunakan ID baru ini.")
+                    
                 except Exception as e:
                     st.error(f"❌ Gagal menyimpan ke Drive: {e}")
-                    st.info("Model tetap pintar selama aplikasi berjalan, tapi tidak tersimpan permanen.")
             else:
                 st.warning("Belum ada data yang dicentang.")
                     
