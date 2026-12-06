@@ -70,50 +70,51 @@ if uploaded_file:
     if st.button("🚀 Mulai Analisis AI"):
         df = pd.read_excel(uploaded_file)
         
-        # Mencari kolom yang mengandung kata kunci (tidak peduli spasi/karakter)
-        kolom_foto = next((c for c in df.columns if "Foto" in str(c)), df.columns[0])
-        kolom_status = next((c for c in df.columns if "Status" in str(c) and "Aplikasi" in str(c)), None)
+        # PERBAIKAN: Hanya mencari kolom yang mengandung "Foto Nasabah"
+        kolom_foto = next((c for c in df.columns if "Foto Nasabah" in str(c) or ("Foto" in str(c) and "Nasabah" in str(c))), None)
         
-        # Cari kolom kode dan nama dengan pencarian yang lebih luas
-        kolom_kode = next((c for c in df.columns if "Kode" in str(c)), df.columns[0])
-        kolom_nama = next((c for c in df.columns if "Nama" in str(c) or "Customer" in str(c)), df.columns[1] if len(df.columns) > 1 else df.columns[0])
-        
-        results = []
-        progress_bar = st.progress(0)
-        status_text = st.empty()
-        
-        for index, row in df.iterrows():
-            status_text.text(f"Menganalisis foto {index + 1} dari {len(df)}...")
-            status_app = str(row[kolom_status]).lower() if kolom_status else ""
-            if "extend" in status_app:
-                results.append("DIABAIKAN (Extend)")
-            else:
-                try:
-                    response = requests.get(row[kolom_foto], timeout=5)
-                    img_array = np.asarray(bytearray(response.content), dtype=np.uint8)
-                    img = cv2.imdecode(img_array, cv2.IMREAD_COLOR)
-                    img_resized = cv2.resize(img, (224, 224))
-                    img_rgb = cv2.cvtColor(img_resized, cv2.COLOR_BGR2RGB)
-                    img_array = np.expand_dims(img_rgb, axis=0)
-                    pred = model_cnn.predict(img_array, verbose=0)[0][0]
-                    results.append("ANOMALI" if pred < 0.5 else "NORMAL")
-                except:
-                    results.append("ERROR")
+        if not kolom_foto:
+            st.error("Kolom 'Foto Nasabah' tidak ditemukan di file Excel Anda. Pastikan nama kolomnya persis 'Foto Nasabah'.")
+        else:
+            kolom_status = next((c for c in df.columns if "Status" in str(c) and "Aplikasi" in str(c)), None)
+            kolom_kode = next((c for c in df.columns if "Kode" in str(c) and "Produk" in str(c)), "Kode Produk")
+            kolom_nama = next((c for c in df.columns if "Nama" in str(c) and "Customer" in str(c)), "Nama Customer")
             
-            progress_bar.progress((index + 1) / len(df))
-        
-        df["Status Foto"] = results
-        st.session_state.df_hasil = df
-        status_text.text("Analisis Selesai!")
-        st.success("Analisis berhasil diselesaikan.")
+            results = []
+            progress_bar = st.progress(0)
+            status_text = st.empty()
+            
+            for index, row in df.iterrows():
+                status_text.text(f"Menganalisis foto {index + 1} dari {len(df)}...")
+                status_app = str(row[kolom_status]).lower() if kolom_status else ""
+                if "extend" in status_app:
+                    results.append("DIABAIKAN (Extend)")
+                else:
+                    try:
+                        response = requests.get(row[kolom_foto], timeout=5)
+                        img_array = np.asarray(bytearray(response.content), dtype=np.uint8)
+                        img = cv2.imdecode(img_array, cv2.IMREAD_COLOR)
+                        img_resized = cv2.resize(img, (224, 224))
+                        img_rgb = cv2.cvtColor(img_resized, cv2.COLOR_BGR2RGB)
+                        img_array = np.expand_dims(img_rgb, axis=0)
+                        pred = model_cnn.predict(img_array, verbose=0)[0][0]
+                        results.append("ANOMALI" if pred < 0.5 else "NORMAL")
+                    except:
+                        results.append("ERROR")
+                
+                progress_bar.progress((index + 1) / len(df))
+            
+            df["Status Foto"] = results
+            st.session_state.df_hasil = df
+            status_text.text("Analisis Selesai!")
+            st.success("Analisis berhasil diselesaikan.")
 
 if st.session_state.df_hasil is not None:
     df = st.session_state.df_hasil
     
-    # Deteksi nama kolom sekali lagi untuk ditampilkan di UI
-    kolom_foto = next((c for c in df.columns if "Foto" in str(c)), df.columns[0])
-    kolom_kode = next((c for c in df.columns if "Kode" in str(c)), df.columns[0])
-    kolom_nama = next((c for c in df.columns if "Nama" in str(c) or "Customer" in str(c)), df.columns[1] if len(df.columns) > 1 else df.columns[0])
+    kolom_foto = next((c for c in df.columns if "Foto Nasabah" in str(c) or ("Foto" in str(c) and "Nasabah" in str(c))), "Foto Nasabah")
+    kolom_kode = next((c for c in df.columns if "Kode" in str(c) and "Produk" in str(c)), "Kode Produk")
+    kolom_nama = next((c for c in df.columns if "Nama" in str(c) and "Customer" in str(c)), "Nama Customer")
     
     st.divider()
     
@@ -183,7 +184,6 @@ if st.session_state.df_hasil is not None:
                     )
                     service = build('drive', 'v3', credentials=creds)
                     
-                    # Hapus file lama dan buat baru
                     results = service.files().list(q="name='model_percobaan.h5'", fields="files(id)").execute()
                     items = results.get('files', [])
                     if items:
