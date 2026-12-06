@@ -45,7 +45,7 @@ st.markdown("""
 
 model_cnn = download_and_load_model()
 
-# --- INISIALISASI SESSION STATE (PENTING) ---
+# --- INISIALISASI SESSION STATE ---
 if 'df_hasil' not in st.session_state:
     st.session_state.df_hasil = None
 if 'df_anomali_data' not in st.session_state:
@@ -78,6 +78,9 @@ if uploaded_file:
         df = pd.read_excel(uploaded_file)
         
         # --- 1. CEK ANOMALI DATA (Rule-Based) ---
+        st.info("⏳ Tahap 1: Cek Anomali Data (LTV, OVD, Status, dll)...")
+        t1_start = time.time()
+        
         anomali_data = []
         for index, row in df.iterrows():
             alasan = []
@@ -124,44 +127,48 @@ if uploaded_file:
                 })
         
         df_anomali_data = pd.DataFrame(anomali_data)
+        t1_end = time.time()
+        st.success(f"✅ Tahap 1 Selesai dalam {t1_end - t1_start:.2f} detik.")
         
-        # --- 2. CEK TEBUS GADAI (Optimized) ---
+        # --- 2. CEK TEBUS GADAI (Optimized with Merge) ---
+        st.info("⏳ Tahap 2: Cek Tebus Gadai (Fiktif)...")
+        t2_start = time.time()
+        
         tebus_gadai = []
         if "Tgl Pelunasan" in df.columns and "Tgl Cair" in df.columns and "Karat" in df.columns and "Berat" in df.columns:
-            df['Tgl Pelunasan_dt'] = pd.to_datetime(df['Tgl Pelunasan'], errors='coerce')
-            df['Tgl Cair_dt'] = pd.to_datetime(df['Tgl Cair'], errors='coerce')
+            df_lunas = df[['Tgl Pelunasan', 'Karat', 'Berat', 'Nama Customer', 'Status Aplikasi']].copy()
+            df_lunas.columns = ['Tgl', 'Karat_Lunas', 'Berat_Lunas', 'Nama_Lunas', 'Status_Lunas']
             
-            for date, group_lunas in df.groupby('Tgl Pelunasan_dt'):
-                if pd.isna(date): continue
-                
-                group_cair = df[df['Tgl Cair_dt'] == date]
-                
-                for _, row_lunas in group_lunas.iterrows():
-                    for _, row_cair in group_cair.iterrows():
-                        try:
-                            karat_lunas = float(row_lunas.get("Karat", 0))
-                            berat_lunas = float(row_lunas.get("Berat", 0))
-                            karat_cair = float(row_cair.get("Karat", 0))
-                            berat_cair = float(row_cair.get("Berat", 0))
-                            
-                            if abs(karat_lunas - karat_cair) < 0.1 and abs(berat_lunas - berat_cair) < 0.1:
-                                status_cair = str(row_cair.get("Status Aplikasi", "")).strip().lower()
-                                if "extend" not in status_cair:
-                                    tebus_gadai.append({
-                                        "Baris Lunas": row_lunas.name + 2,
-                                        "Nama Customer Lunas": row_lunas.get("Nama Customer", "-"),
-                                        "Baris Cair Baru": row_cair.name + 2,
-                                        "Nama Customer Cair Baru": row_cair.get("Nama Customer", "-"),
-                                        "Tanggal": date.date(),
-                                        "Karat": karat_lunas,
-                                        "Berat": berat_lunas,
-                                        "Status Baru": status_cair
-                                    })
-                        except: pass
+            df_cair = df[['Tgl Cair', 'Karat', 'Berat', 'Nama Customer', 'Status Aplikasi']].copy()
+            df_cair.columns = ['Tgl', 'Karat_Cair', 'Berat_Cair', 'Nama_Cair', 'Status_Cair']
+            
+            merged = pd.merge(df_lunas, df_cair, on='Tgl')
+            
+            anomali = merged[
+                (abs(merged['Karat_Lunas'] - merged['Karat_Cair']) < 0.1) & 
+                (abs(merged['Berat_Lunas'] - merged['Berat_Cair']) < 0.1) &
+                (~merged['Status_Cair'].str.lower().str.contains("extend", na=False))
+            ]
+            
+            for _, row in anomali.iterrows():
+                tebus_gadai.append({
+                    "Tanggal": row['Tgl'],
+                    "Nama Lunas": row['Nama_Lunas'],
+                    "Nama Cair": row['Nama_Cair'],
+                    "Karat": row['Karat_Lunas'],
+                    "Berat": row['Berat_Lunas'],
+                    "Status Cair": row['Status_Cair']
+                })
         
         df_tebus_gadai = pd.DataFrame(tebus_gadai)
+        t2_end = time.time()
+        st.success(f"✅ Tahap 2 Selesai dalam {t2_end - t2_start:.2f} detik.")
         
         # --- 3. CEK ANOMALI FOTO (AI CNN) ---
+        st.info("⏳ Tahap 3: Analisis Foto Nasabah dengan AI (CNN)...")
+        t3_start = time.time()
+        
+        # MENGUNCI HANYA KOLOM "FOTO NASABAH"
         kolom_foto = next((c for c in df.columns if "Foto Nasabah" in str(c) or ("Foto" in str(c) and "Nasabah" in str(c))), None)
         kolom_status = next((c for c in df.columns if "Status" in str(c) and "Aplikasi" in str(c)), None)
         
@@ -174,22 +181,16 @@ if uploaded_file:
             time_text = st.empty()
             
             start_time = time.time()
-            
-            # Batasi analisis foto agar tidak terlalu lama (misal 50 foto pertama)
-            MAX_FOTO = 50
-            total_dianalisis = min(len(df), MAX_FOTO)
+            total_foto = len(df)
             
             for index, row in df.iterrows():
-                if index >= MAX_FOTO:
-                    results.append("TIDAK DIANALISIS (Batas)")
-                    continue
-                
-                status_text.text(f"Menganalisis foto {index + 1} dari {total_dianalisis}...")
+                nama = row.get("Nama Customer", "-")
+                status_text.text(f"Menganalisis foto {index + 1}/{total_foto}: {nama}...")
                 
                 elapsed_time = time.time() - start_time
                 if index > 0:
                     avg_time = elapsed_time / (index + 1)
-                    remaining = (total_dianalisis - (index + 1)) * avg_time
+                    remaining = (total_foto - (index + 1)) * avg_time
                     time_text.text(f"Estimasi sisa waktu: {remaining:.0f} detik")
                 
                 status_app = str(row[kolom_status]).lower() if kolom_status else ""
@@ -197,7 +198,7 @@ if uploaded_file:
                     results.append("DIABAIKAN (Extend)")
                 else:
                     try:
-                        response = requests.get(row[kolom_foto], timeout=3)
+                        response = requests.get(row[kolom_foto], timeout=5)
                         img_array = np.asarray(bytearray(response.content), dtype=np.uint8)
                         img = cv2.imdecode(img_array, cv2.IMREAD_COLOR)
                         img_resized = cv2.resize(img, (224, 224))
@@ -205,10 +206,10 @@ if uploaded_file:
                         img_array = np.expand_dims(img_rgb, axis=0)
                         pred = model_cnn.predict(img_array, verbose=0)[0][0]
                         results.append("ANOMALI" if pred < 0.5 else "NORMAL")
-                    except:
-                        results.append("ERROR")
+                    except Exception as e:
+                        results.append(f"ERROR: {str(e)}")
                 
-                progress_bar.progress((index + 1) / total_dianalisis)
+                progress_bar.progress((index + 1) / total_foto)
             
             status_text.text("Analisis Selesai!")
             time_text.empty()
@@ -216,7 +217,14 @@ if uploaded_file:
             st.session_state.df_hasil = df
             st.session_state.df_anomali_data = df_anomali_data
             st.session_state.df_tebus_gadai = df_tebus_gadai
-            st.success("Analisis berhasil diselesaikan.")
+            
+            t3_end = time.time()
+            st.success(f"✅ Tahap 3 Selesai dalam {t3_end - t3_start:.2f} detik.")
+            
+            # Tampilkan total waktu
+            total_time = (t1_end - t1_start) + (t2_end - t2_start) + (t3_end - t3_start)
+            st.balloons()
+            st.success(f"🎉 Seluruh Analisis Selesai dalam {total_time:.2f} detik!")
 
 # --- MENAMPILKAN HASIL ---
 if st.session_state.df_hasil is not None:
@@ -241,7 +249,7 @@ if st.session_state.df_hasil is not None:
     st.divider()
     st.subheader("⚠️ Daftar Baris Foto yang Anomali & Koreksi")
     
-    df_anomali = df[(df["Status Foto"] != "NORMAL") & (df["Status Foto"] != "DIABAIKAN (Extend)") & (df["Status Foto"] != "TIDAK DIANALISIS (Batas)")].copy()
+    df_anomali = df[(df["Status Foto"] != "NORMAL") & (df["Status Foto"] != "DIABAIKAN (Extend)")].copy()
     
     if len(df_anomali) == 0:
         st.success("Luar biasa! Tidak ada foto anomali yang terdeteksi. 🎉")
