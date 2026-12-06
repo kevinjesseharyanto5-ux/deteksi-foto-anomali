@@ -19,6 +19,7 @@ st.set_page_config(page_title="AI Deteksi Anomali Foto", page_icon="🔍", layou
 # --- KONFIGURASI MODEL & DRIVE ---
 GDRIVE_MODEL_ID = "1whizQYpbOhyvsPejGwb9i2iW6u3Q6iAl"
 MODEL_PATH = "model_percobaan.h5"
+FOLDER_ID = "1JKEXzZaqoCR-BZEvSqwQ-UwUIczmql0" # ID Folder Model_AI di Google Drive
 
 @st.cache_resource
 def download_and_load_model():
@@ -184,14 +185,16 @@ if st.session_state.df_hasil is not None:
                     )
                     service = build('drive', 'v3', credentials=creds)
                     
-                    results = service.files().list(q="name='model_percobaan.h5'", fields="files(id)").execute()
-                    items = results.get('files', [])
-                    if items:
-                        service.files().delete(fileId=items[0]['id']).execute()
-                    
-                    file_metadata = {'name': 'model_percobaan.h5'}
+                    # 1. Buat file baru di folder Model_AI (ID: FOLDER_ID)
+                    file_metadata = {'name': 'model_percobaan.h5', 'parents': [FOLDER_ID]}
                     media = MediaFileUpload(local_model_path, mimetype='application/octet-stream')
                     new_file = service.files().create(body=file_metadata, media_body=media, fields='id').execute()
+                    
+                    # 2. Hapus file lama berdasarkan ID (jika ada) agar tidak duplikat
+                    try:
+                        service.files().delete(fileId=GDRIVE_MODEL_ID).execute()
+                    except:
+                        pass # Abaikan jika file lama sudah tidak ada
                     
                     st.success(f"✅ Model BARU berhasil disimpan permanen ke Google Drive! (ID Baru: {new_file['id']})")
                 except Exception as e:
