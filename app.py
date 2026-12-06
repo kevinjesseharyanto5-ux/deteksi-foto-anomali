@@ -55,16 +55,11 @@ if 'df_tebus_gadai' not in st.session_state:
 if 'menu' not in st.session_state:
     st.session_state.menu = "Upload & Mulai Analisis"
 
-# --- SIDEBAR ---
+# --- SIDEBAR (Hanya Tombol Navigasi) ---
 with st.sidebar:
     st.image("https://cdn-icons-png.flaticon.com/512/3972/3972347.png", width=100)
-    st.markdown("### Panel Kontrol")
-    st.info("Aplikasi ini mendeteksi anomali foto (CNN), anomali data transaksi, dan indikasi tebus gadai fiktif.")
+    st.markdown("---")
     
-    st.divider()
-    
-    # MENU NAVIGASI DENGAN TOMBOL
-    st.markdown("**Navigasi Halaman:**")
     if st.button("📂 Upload & Mulai Analisis", use_container_width=True):
         st.session_state.menu = "Upload & Mulai Analisis"
     if st.button("📊 Hasil Analisis Foto", use_container_width=True):
