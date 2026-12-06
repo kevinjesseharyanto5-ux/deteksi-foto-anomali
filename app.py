@@ -69,12 +69,14 @@ with st.container():
 if uploaded_file:
     if st.button("🚀 Mulai Analisis AI"):
         df = pd.read_excel(uploaded_file)
-        kolom_foto = next((c for c in df.columns if "Foto Nasabah" in str(c)), None)
-        kolom_status = next((c for c in df.columns if "Status Aplikasi" in str(c)), None)
         
-        # Mencari kolom kode dan nama untuk ditampilkan
-        kolom_kode = next((c for c in df.columns if "Kode" in str(c) and "Produk" in str(c)), "Kode Produk")
-        kolom_nama = next((c for c in df.columns if "Nama" in str(c) and "Customer" in str(c)), "Nama Customer")
+        # Mencari kolom yang mengandung kata kunci (tidak peduli spasi/karakter)
+        kolom_foto = next((c for c in df.columns if "Foto" in str(c)), df.columns[0])
+        kolom_status = next((c for c in df.columns if "Status" in str(c) and "Aplikasi" in str(c)), None)
+        
+        # Cari kolom kode dan nama dengan pencarian yang lebih luas
+        kolom_kode = next((c for c in df.columns if "Kode" in str(c)), df.columns[0])
+        kolom_nama = next((c for c in df.columns if "Nama" in str(c) or "Customer" in str(c)), df.columns[1] if len(df.columns) > 1 else df.columns[0])
         
         results = []
         progress_bar = st.progress(0)
@@ -108,9 +110,10 @@ if uploaded_file:
 if st.session_state.df_hasil is not None:
     df = st.session_state.df_hasil
     
-    kolom_foto = next((c for c in df.columns if "Foto Nasabah" in str(c)), "Foto Nasabah")
-    kolom_kode = next((c for c in df.columns if "Kode" in str(c) and "Produk" in str(c)), "Kode Produk")
-    kolom_nama = next((c for c in df.columns if "Nama" in str(c) and "Customer" in str(c)), "Nama Customer")
+    # Deteksi nama kolom sekali lagi untuk ditampilkan di UI
+    kolom_foto = next((c for c in df.columns if "Foto" in str(c)), df.columns[0])
+    kolom_kode = next((c for c in df.columns if "Kode" in str(c)), df.columns[0])
+    kolom_nama = next((c for c in df.columns if "Nama" in str(c) or "Customer" in str(c)), df.columns[1] if len(df.columns) > 1 else df.columns[0])
     
     st.divider()
     
@@ -171,34 +174,26 @@ if st.session_state.df_hasil is not None:
                 
                 st.info("Mengunggah model baru ke Google Drive...")
                 try:
-                    # 1. Simpan model sementara
                     local_model_path = "model_percobaan.h5"
                     model_cnn.save(local_model_path)
                     
-                    # 2. Login ke Google Drive
                     creds_dict = dict(st.secrets["gcp_service_account"])
                     creds = service_account.Credentials.from_service_account_info(
                         creds_dict, scopes=['https://www.googleapis.com/auth/drive']
                     )
                     service = build('drive', 'v3', credentials=creds)
                     
-                    # 3. Cari file lama di Drive berdasarkan nama
+                    # Hapus file lama dan buat baru
                     results = service.files().list(q="name='model_percobaan.h5'", fields="files(id)").execute()
                     items = results.get('files', [])
-                    
                     if items:
-                        # Jika ada file lama, hapus dulu
-                        old_id = items[0]['id']
-                        service.files().delete(fileId=old_id).execute()
+                        service.files().delete(fileId=items[0]['id']).execute()
                     
-                    # 4. Upload file baru
                     file_metadata = {'name': 'model_percobaan.h5'}
                     media = MediaFileUpload(local_model_path, mimetype='application/octet-stream')
                     new_file = service.files().create(body=file_metadata, media_body=media, fields='id').execute()
                     
                     st.success(f"✅ Model BARU berhasil disimpan permanen ke Google Drive! (ID Baru: {new_file['id']})")
-                    st.info("Catatan: Jika ID berubah, perbarui variabel GDRIVE_MODEL_ID di kode GitHub untuk menggunakan ID baru ini.")
-                    
                 except Exception as e:
                     st.error(f"❌ Gagal menyimpan ke Drive: {e}")
             else:
