@@ -54,6 +54,8 @@ if 'df_tebus_gadai' not in st.session_state:
     st.session_state.df_tebus_gadai = None
 if 'menu' not in st.session_state:
     st.session_state.menu = "Upload & Mulai Analisis"
+if 'editor_anomali_state' not in st.session_state:
+    st.session_state.editor_anomali_state = None
 
 # --- SIDEBAR (Hanya Tombol Navigasi) ---
 with st.sidebar:
@@ -81,6 +83,7 @@ if st.session_state.menu == "Upload & Mulai Analisis":
     if uploaded_file:
         if st.button("🚀 Mulai Analisis"):
             df = pd.read_excel(uploaded_file)
+            st.session_state.editor_anomali_state = None # Reset koreksi
             
             # --- 1. CEK ANOMALI DATA ---
             st.info("⏳ Tahap 1: Cek Anomali Data...")
@@ -223,6 +226,7 @@ if st.session_state.menu == "Upload & Mulai Analisis":
                             results.append("ERROR")
                     
                     progress_bar.progress((index + 1) / total_foto)
+                    time.sleep(0.5) # Jeda anti-blokir S3
                 
                 status_text.text("Analisis Selesai!")
                 time_text.empty()
@@ -270,7 +274,11 @@ elif st.session_state.menu == "Hasil Analisis Foto":
         if len(df_anomali) == 0:
             st.success("Luar biasa! Tidak ada foto anomali yang terdeteksi. 🎉")
         else:
-            df_anomali["Pilih Normal"] = False
+            if st.session_state.editor_anomali_state is None:
+                df_anomali["Pilih Normal"] = False
+                st.session_state.editor_anomali_state = df_anomali
+            else:
+                df_anomali = st.session_state.editor_anomali_state
             
             edited_df = st.data_editor(
                 df_anomali[[kolom_kode, kolom_sbg, kolom_nama, kolom_foto, "Status Foto", "Pilih Normal"]],
