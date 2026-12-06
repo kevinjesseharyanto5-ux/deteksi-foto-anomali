@@ -48,7 +48,7 @@ model_cnn = download_and_load_model()
 with st.sidebar:
     st.image("https://cdn-icons-png.flaticon.com/512/3972/3972347.png", width=100)
     st.markdown("### Panel Kontrol")
-    st.info("Aplikasi ini menggunakan AI (CNN) untuk mendeteksi anomali foto nasabah dan aturan data untuk anomali transaksi.")
+    st.info("Aplikasi ini mendeteksi anomali foto (CNN), anomali data transaksi, dan indikasi tebus gadai fiktif.")
     st.divider()
     st.markdown("**Status Sistem:**")
     if model_cnn:
@@ -58,11 +58,12 @@ with st.sidebar:
 
 # --- KONTEN UTAMA ---
 st.markdown('<p class="main-header">🔍 Sistem Deteksi Anomali Foto Nasabah</p>', unsafe_allow_html=True)
-st.markdown('<p class="sub-header">Mendeteksi anomali foto (Blank, Buram, Re-photo) dan anomali data transaksi (LTV, OVD, Status, dll).</p>', unsafe_allow_html=True)
+st.markdown('<p class="sub-header">Mendeteksi anomali foto, data transaksi, dan indikasi tebus gadai.</p>', unsafe_allow_html=True)
 
 if 'df_hasil' not in st.session_state:
     st.session_state.df_hasil = None
     st.session_state.df_anomali_data = None
+    st.session_state.df_tebus_gadai = None
 
 with st.container():
     st.markdown("#### 📂 Upload Data")
@@ -90,7 +91,7 @@ if uploaded_file:
                 ovd = float(row.get("OVD", 0))
                 if ovd > 0:
                     alasan.append(f"Tunggakan ({ovd} hari)")
-                elif ovd < -365: # OVD negatif terlalu besar (lebih dari 1 tahun belum jatuh tempo)
+                elif ovd < -365:
                     alasan.append(f"OVD Tidak Wajar ({ovd} hari)")
             except:
                 pass
@@ -133,7 +134,45 @@ if uploaded_file:
         
         df_anomali_data = pd.DataFrame(anomali_data)
         
-        # --- 2. CEK ANOMALI FOTO (AI CNN) ---
+        # --- 2. CEK TEBUS GADAI (Fiktif) ---
+        tebus_gadai = []
+        if "Tgl Cair" in df.columns and "Tgl Pelunasan" in df.columns and "Karat" in df.columns and "Berat" in df.columns:
+            for i in range(len(df)):
+                for j in range(i + 1, len(df)):
+                    row_i = df.iloc[i]
+                    row_j = df.iloc[j]
+                    
+                    try:
+                        tgl_lunas_i = pd.to_datetime(row_i.get("Tgl Pelunasan"), errors='coerce')
+                        tgl_cair_j = pd.to_datetime(row_j.get("Tgl Cair"), errors='coerce')
+                        
+                        if pd.notna(tgl_lunas_i) and pd.notna(tgl_cair_j) and tgl_lunas_i.date() == tgl_cair_j.date():
+                            # Cek Karat & Berat Sama
+                            karat_i = float(row_i.get("Karat", 0))
+                            berat_i = float(row_i.get("Berat", 0))
+                            karat_j = float(row_j.get("Karat", 0))
+                            berat_j = float(row_j.get("Berat", 0))
+                            
+                            if abs(karat_i - karat_j) < 0.1 and abs(berat_i - berat_j) < 0.1:
+                                # Cek Status di Tgl Cair row_j bukan "Extend"
+                                status_j = str(row_j.get("Status Aplikasi", "")).strip().lower()
+                                if "extend" not in status_j:
+                                    tebus_gadai.append({
+                                        "Baris Lunas": i + 2,
+                                        "Nama Customer Lunas": row_i.get("Nama Customer", "-"),
+                                        "Baris Cair Baru": j + 2,
+                                        "Nama Customer Cair Baru": row_j.get("Nama Customer", "-"),
+                                        "Tanggal": tgl_lunas_i.date(),
+                                        "Karat": karat_i,
+                                        "Berat": berat_i,
+                                        "Status Baru": status_j
+                                    })
+                    except:
+                        pass
+        
+        df_tebus_gadai = pd.DataFrame(tebus_gadai)
+        
+        # --- 3. CEK ANOMALI FOTO (AI CNN) ---
         kolom_foto = next((c for c in df.columns if "Foto Nasabah" in str(c) or ("Foto" in str(c) and "Nasabah" in str(c))), None)
         kolom_status = next((c for c in df.columns if "Status" in str(c) and "Aplikasi" in str(c)), None)
         
@@ -167,6 +206,7 @@ if uploaded_file:
             df["Status Foto"] = results
             st.session_state.df_hasil = df
             st.session_state.df_anomali_data = df_anomali_data
+            st.session_state.df_tebus_gadai = df_tebus_gadai
             status_text.text("Analisis Selesai!")
             st.success("Analisis berhasil diselesaikan.")
 
@@ -174,6 +214,7 @@ if uploaded_file:
 if st.session_state.df_hasil is not None:
     df = st.session_state.df_hasil
     df_anomali_data = st.session_state.df_anomali_data
+    df_tebus_gadai = st.session_state.df_tebus_gadai
     kolom_foto = next((c for c in df.columns if "Foto Nasabah" in str(c) or ("Foto" in str(c) and "Nasabah" in str(c))), "Foto Nasabah")
     kolom_kode = next((c for c in df.columns if "Kode" in str(c) and "Produk" in str(c)), "Kode Produk")
     kolom_nama = next((c for c in df.columns if "Nama" in str(c) and "Customer" in str(c)), "Nama Customer")
@@ -263,14 +304,24 @@ if st.session_state.df_hasil is not None:
         st.warning(f"Ditemukan {len(df_anomali_data)} baris dengan anomali data transaksi.")
         st.dataframe(df_anomali_data, use_container_width=True)
 
+    # --- TAB 3: HASIL CEK TEBUS GADAI ---
+    st.divider()
+    st.header("🔄 Hasil Cek Tebus Gadai (Fiktif)")
+    if len(df_tebus_gadai) == 0:
+        st.success("Tidak ada indikasi tebus gadai fiktif yang terdeteksi. 🎉")
+    else:
+        st.warning(f"Ditemukan {len(df_tebus_gadai)} indikasi tebus gadai fiktif.")
+        st.dataframe(df_tebus_gadai, use_container_width=True)
+
     # Tombol Download
     st.divider()
     output = BytesIO()
     with pd.ExcelWriter(output, engine='openpyxl') as writer:
         df.to_excel(writer, index=False, sheet_name='Hasil_Analisis')
         df_anomali_data.to_excel(writer, index=False, sheet_name='Anomali_Data')
+        df_tebus_gadai.to_excel(writer, index=False, sheet_name='Tebus_Gadai')
     st.download_button(
-        label="📥 Download Excel Hasil (Foto & Data)",
+        label="📥 Download Excel Hasil (Foto, Data, Tebus Gadai)",
         data=output.getvalue(),
         file_name="Hasil_Deteksi_AI.xlsx",
         mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
