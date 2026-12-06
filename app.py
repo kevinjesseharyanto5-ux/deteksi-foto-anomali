@@ -9,6 +9,7 @@ from tensorflow.keras.models import load_model
 import os
 import random
 from supabase import create_client
+import time  # Tambahan untuk estimasi waktu
 
 # --- KONFIGURASI HALAMAN ---
 st.set_page_config(page_title="AI Deteksi Anomali Foto", page_icon="🔍", layout="wide")
@@ -167,15 +168,26 @@ if uploaded_file:
             results = []
             progress_bar = st.progress(0)
             status_text = st.empty()
+            time_text = st.empty()
+            
+            start_time = time.time()
             
             for index, row in df.iterrows():
                 status_text.text(f"Menganalisis foto {index + 1} dari {len(df)}...")
+                
+                # Estimasi waktu
+                elapsed_time = time.time() - start_time
+                if index > 0:
+                    avg_time = elapsed_time / (index + 1)
+                    remaining = (len(df) - (index + 1)) * avg_time
+                    time_text.text(f"Estimasi sisa waktu: {remaining:.0f} detik")
+                
                 status_app = str(row[kolom_status]).lower() if kolom_status else ""
                 if "extend" in status_app:
                     results.append("DIABAIKAN (Extend)")
                 else:
                     try:
-                        response = requests.get(row[kolom_foto], timeout=5)
+                        response = requests.get(row[kolom_foto], timeout=3)
                         img_array = np.asarray(bytearray(response.content), dtype=np.uint8)
                         img = cv2.imdecode(img_array, cv2.IMREAD_COLOR)
                         img_resized = cv2.resize(img, (224, 224))
@@ -188,11 +200,12 @@ if uploaded_file:
                 
                 progress_bar.progress((index + 1) / len(df))
             
+            status_text.text("Analisis Selesai!")
+            time_text.empty()
             df["Status Foto"] = results
             st.session_state.df_hasil = df
             st.session_state.df_anomali_data = df_anomali_data
             st.session_state.df_tebus_gadai = df_tebus_gadai
-            status_text.text("Analisis Selesai!")
             st.success("Analisis berhasil diselesaikan.")
 
 # --- MENAMPILKAN HASIL ---
