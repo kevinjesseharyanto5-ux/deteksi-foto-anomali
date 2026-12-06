@@ -78,25 +78,17 @@ if uploaded_file:
         for index, row in df.iterrows():
             alasan = []
             
-            # Cek LTV > 90%
             try:
                 ltv = float(row.get("LTV", 0))
-                if ltv > 90:
-                    alasan.append(f"LTV Tinggi ({ltv}%)")
-            except:
-                pass
+                if ltv > 90: alasan.append(f"LTV Tinggi ({ltv}%)")
+            except: pass
             
-            # Cek OVD > 0 (Tunggakan)
             try:
                 ovd = float(row.get("OVD", 0))
-                if ovd > 0:
-                    alasan.append(f"Tunggakan ({ovd} hari)")
-                elif ovd < -365:
-                    alasan.append(f"OVD Tidak Wajar ({ovd} hari)")
-            except:
-                pass
+                if ovd > 0: alasan.append(f"Tunggakan ({ovd} hari)")
+                elif ovd < -365: alasan.append(f"OVD Tidak Wajar ({ovd} hari)")
+            except: pass
             
-            # Cek Tanggal (Logika Waktu)
             try:
                 tgl_register = pd.to_datetime(row.get("Tgl Register"), errors='coerce')
                 tgl_cair = pd.to_datetime(row.get("Tgl Cair"), errors='coerce')
@@ -105,24 +97,19 @@ if uploaded_file:
                     alasan.append("Tgl Cair < Tgl Register")
                 if pd.notna(tgl_cair) and pd.notna(tgl_lunas) and tgl_lunas < tgl_cair:
                     alasan.append("Tgl Pelunasan < Tgl Cair")
-            except:
-                pass
+            except: pass
             
-            # Cek Status Aplikasi Kosong
             try:
                 status = str(row.get("Status Aplikasi", "")).strip()
                 if status == "" or status.lower() == "nan":
                     alasan.append("Status Aplikasi Kosong")
-            except:
-                pass
+            except: pass
                 
-            # Cek Foto Nasabah Kosong
             try:
                 foto = str(row.get("Foto Nasabah", "")).strip()
                 if foto == "" or foto.lower() == "nan":
                     alasan.append("Foto Nasabah Kosong")
-            except:
-                pass
+            except: pass
             
             if alasan:
                 anomali_data.append({
@@ -134,41 +121,39 @@ if uploaded_file:
         
         df_anomali_data = pd.DataFrame(anomali_data)
         
-        # --- 2. CEK TEBUS GADAI (Fiktif) ---
+        # --- 2. CEK TEBUS GADAI (Optimized) ---
         tebus_gadai = []
-        if "Tgl Cair" in df.columns and "Tgl Pelunasan" in df.columns and "Karat" in df.columns and "Berat" in df.columns:
-            for i in range(len(df)):
-                for j in range(i + 1, len(df)):
-                    row_i = df.iloc[i]
-                    row_j = df.iloc[j]
-                    
-                    try:
-                        tgl_lunas_i = pd.to_datetime(row_i.get("Tgl Pelunasan"), errors='coerce')
-                        tgl_cair_j = pd.to_datetime(row_j.get("Tgl Cair"), errors='coerce')
-                        
-                        if pd.notna(tgl_lunas_i) and pd.notna(tgl_cair_j) and tgl_lunas_i.date() == tgl_cair_j.date():
-                            # Cek Karat & Berat Sama
-                            karat_i = float(row_i.get("Karat", 0))
-                            berat_i = float(row_i.get("Berat", 0))
-                            karat_j = float(row_j.get("Karat", 0))
-                            berat_j = float(row_j.get("Berat", 0))
+        if "Tgl Pelunasan" in df.columns and "Tgl Cair" in df.columns and "Karat" in df.columns and "Berat" in df.columns:
+            df['Tgl Pelunasan_dt'] = pd.to_datetime(df['Tgl Pelunasan'], errors='coerce')
+            df['Tgl Cair_dt'] = pd.to_datetime(df['Tgl Cair'], errors='coerce')
+            
+            for date, group_lunas in df.groupby('Tgl Pelunasan_dt'):
+                if pd.isna(date): continue
+                
+                group_cair = df[df['Tgl Cair_dt'] == date]
+                
+                for _, row_lunas in group_lunas.iterrows():
+                    for _, row_cair in group_cair.iterrows():
+                        try:
+                            karat_lunas = float(row_lunas.get("Karat", 0))
+                            berat_lunas = float(row_lunas.get("Berat", 0))
+                            karat_cair = float(row_cair.get("Karat", 0))
+                            berat_cair = float(row_cair.get("Berat", 0))
                             
-                            if abs(karat_i - karat_j) < 0.1 and abs(berat_i - berat_j) < 0.1:
-                                # Cek Status di Tgl Cair row_j bukan "Extend"
-                                status_j = str(row_j.get("Status Aplikasi", "")).strip().lower()
-                                if "extend" not in status_j:
+                            if abs(karat_lunas - karat_cair) < 0.1 and abs(berat_lunas - berat_cair) < 0.1:
+                                status_cair = str(row_cair.get("Status Aplikasi", "")).strip().lower()
+                                if "extend" not in status_cair:
                                     tebus_gadai.append({
-                                        "Baris Lunas": i + 2,
-                                        "Nama Customer Lunas": row_i.get("Nama Customer", "-"),
-                                        "Baris Cair Baru": j + 2,
-                                        "Nama Customer Cair Baru": row_j.get("Nama Customer", "-"),
-                                        "Tanggal": tgl_lunas_i.date(),
-                                        "Karat": karat_i,
-                                        "Berat": berat_i,
-                                        "Status Baru": status_j
+                                        "Baris Lunas": row_lunas.name + 2,
+                                        "Nama Customer Lunas": row_lunas.get("Nama Customer", "-"),
+                                        "Baris Cair Baru": row_cair.name + 2,
+                                        "Nama Customer Cair Baru": row_cair.get("Nama Customer", "-"),
+                                        "Tanggal": date.date(),
+                                        "Karat": karat_lunas,
+                                        "Berat": berat_lunas,
+                                        "Status Baru": status_cair
                                     })
-                    except:
-                        pass
+                        except: pass
         
         df_tebus_gadai = pd.DataFrame(tebus_gadai)
         
