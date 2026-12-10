@@ -22,16 +22,28 @@ FILE_NAME = "model_percobaan.h5"
 
 supabase = create_client(SUPABASE_URL, SUPABASE_KEY)
 
-@st.cache_resource
+# =====================================================================
+# 🔥 PERUBAHAN ADA DI SINI: Menggunakan URL Publik, bukan API Supabase
+# =====================================================================
+@st.cache_resource(show_spinner="Sedang mengunduh model AI...")
 def download_and_load_model():
     try:
-        res = supabase.storage.from_(BUCKET_NAME).download(FILE_NAME)
+        # URL Publik langsung ke file model kamu
+        url_model = f"{SUPABASE_URL}/storage/v1/object/public/{BUCKET_NAME}/{FILE_NAME}"
+        
+        # Unduh menggunakan requests (lebih ringan & tidak kena timeout database)
+        response = requests.get(url_model, timeout=60)
+        response.raise_for_status() 
+        
         with open(FILE_NAME, 'wb') as f:
-            f.write(res)
+            f.write(response.content)
+            
         return load_model(FILE_NAME)
+        
     except Exception as e:
-        st.error(f"Gagal memuat model dari Supabase: {e}. Pastikan model sudah diunggah ke bucket.")
+        st.error(f"Gagal memuat model dari Supabase: {e}. Pastikan bucket berstatus PUBLIC dan file ada.")
         return None
+# =====================================================================
 
 # --- CUSTOM CSS ---
 st.markdown("""
