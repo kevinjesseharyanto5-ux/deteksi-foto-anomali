@@ -4,7 +4,6 @@ import cv2
 import numpy as np
 import requests
 from io import BytesIO
-from PIL import Image
 from ultralytics import YOLO
 
 # --- KONFIGURASI HALAMAN ---
@@ -80,11 +79,10 @@ if uploaded_file is not None:
     df = pd.read_excel(uploaded_file)
     st.write(f"Berhasil membaca {len(df)} baris data.")
     
-    # Kolom yang berisi link foto nasabah
     kolom_foto = "Foto Nasabah"
     
     if kolom_foto not in df.columns:
-        st.error(f"Kolom '{kolom_foto}' tidak ditemukan di file Excel. Pastikan nama kolomnya sesuai.")
+        st.error(f"Kolom '{kolom_foto}' tidak ditemukan di file Excel.")
     else:
         st.info(f"Menggunakan kolom '{kolom_foto}' untuk memeriksa foto.")
         
@@ -95,18 +93,24 @@ if uploaded_file is not None:
             hasil_analisis = []
             
             for index, row in df.iterrows():
-                url_foto = str(row[kolom_foto])
-                status_text.text(f"Menganalisis baris {index+1} dari {len(df)}...")
+                status_app = str(row.get("Status Aplikasi", "")).strip().lower()
                 
-                if url_foto == "" or url_foto.lower() == "nan":
-                    hasil_analisis.append("ANOMALI: Link Foto Kosong")
+                # 🟢 FILTER: Lewati jika status "extend"
+                if "extend" in status_app:
+                    hasil_analisis.append("DIABAIKAN (Extend)")
                 else:
-                    try:
-                        response = requests.get(url_foto, timeout=10)
-                        hasil = cek_anomali(response.content)
-                        hasil_analisis.append(hasil)
-                    except Exception as e:
-                        hasil_analisis.append("ANOMALI: Gagal Mengunduh Foto")
+                    url_foto = str(row[kolom_foto])
+                    status_text.text(f"Menganalisis baris {index+1} dari {len(df)}...")
+                    
+                    if url_foto == "" or url_foto.lower() == "nan":
+                        hasil_analisis.append("ANOMALI: Link Foto Kosong")
+                    else:
+                        try:
+                            response = requests.get(url_foto, timeout=10)
+                            hasil = cek_anomali(response.content)
+                            hasil_analisis.append(hasil)
+                        except Exception as e:
+                            hasil_analisis.append("ANOMALI: Gagal Mengunduh Foto")
                 
                 progress_bar.progress((index + 1) / len(df))
             
