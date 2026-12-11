@@ -157,8 +157,9 @@ if 'df_hasil' in st.session_state:
     with pd.ExcelWriter(output, engine='openpyxl') as writer:
         df.to_excel(writer, index=False)
     st.download_button(
-        label="📥 Download Hasil Analisis Lengkap (Excel)",
-        data=output.getvalue(),
-        file_name="Hasil_Analisis_Anomali.xlsx",
-        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-    )
+    label="📥 Download Hasil Analisis Lengkap (Excel)",
+    data=output.getvalue(),
+    file_name="Hasil_Analisis_Anomali.xlsx",
+    mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    key="download_excel_hasil"  # <-- Tambahkan baris ini
+)
