@@ -3,6 +3,7 @@ import pandas as pd
 import cv2
 import numpy as np
 import requests
+import os
 from io import BytesIO
 from PIL import Image
 from ultralytics import YOLO
@@ -29,8 +30,18 @@ def load_models():
 model_layar, model_wajah = load_models()
 
 # --- 2. INISIALISASI DETEKSI WAJAH CADANGAN (OpenCV Haar Cascade) ---
-# Ini untuk berjaga-jaga jika YOLO Face gagal mendeteksi wajah yang menoleh/menunduk
-face_cascade = cv2.CascadeClassifier(cv2.data.haarcascades + 'haarcascade_frontalface_default.xml')
+# Mengunduh file XML langsung dari GitHub untuk menghindari error cv2.data
+@st.cache_resource
+def load_haar_cascade():
+    cascade_path = "haarcascade_frontalface_default.xml"
+    if not os.path.exists(cascade_path):
+        url = "https://raw.githubusercontent.com/opencv/opencv/master/data/haarcascades/haarcascade_frontalface_default.xml"
+        r = requests.get(url)
+        with open(cascade_path, 'wb') as f:
+            f.write(r.content)
+    return cv2.CascadeClassifier(cascade_path)
+
+face_cascade = load_haar_cascade()
 
 # --- 3. FUNGSI SOP 3 LAPISAN ---
 def cek_anomali(image_bytes):
@@ -59,7 +70,6 @@ def cek_anomali(image_bytes):
         faces_cv = face_cascade.detectMultiScale(gray, scaleFactor=1.1, minNeighbors=5, minSize=(30, 30))
         if len(faces_cv) == 0:
             return "ANOMALI: Tidak Ada Wajah Manusia"
-        # Jika OpenCV menemukan wajah, kita anggap lolos ke lapisan 3
 
     # 🔵 LAPISAN 3: VALIDASI SUMBER FOTO (YOLO Layar)
     yolo_results = model_layar(img, verbose=False)
@@ -128,7 +138,7 @@ if 'df_hasil' in st.session_state:
     df = st.session_state.df_hasil
     
     st.divider()
-    # Mengambil nilai filter dari sidebar (jika belum dipilih, default "Semua")
+    # Mengambil nilai filter dari sidebar
     current_filter = filter_status if 'filter_status' in locals() else "Semua"
     st.header(f"📊 Hasil Analisis: {current_filter}")
     
