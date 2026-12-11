@@ -30,7 +30,7 @@ def load_models():
 model_layar, model_wajah = load_models()
 
 # --- 2. INISIALISASI DETEKSI WAJAH CADANGAN (OpenCV Haar Cascade) ---
-# Mengunduh file XML langsung dari GitHub untuk menghindari error cv2.data
+# Mengunduh file XML langsung dari GitHub dan menyimpannya di memori
 @st.cache_resource
 def load_haar_cascade():
     cascade_path = "haarcascade_frontalface_default.xml"
@@ -53,11 +53,9 @@ def cek_anomali(image_bytes):
     h, w = gray.shape
 
     # 🔴 LAPISAN 1: VALIDASI KUALITAS DASAR (OpenCV)
-    # 1. Cek Blank/Gelap Total
     if np.mean(gray) < 20: 
         return "ANOMALI: Foto Blank/Gelap"
     
-    # 2. Cek Buram (Threshold diturunkan ke 15 agar hanya buram parah yang tertangkap)
     blur_score = cv2.Laplacian(gray, cv2.CV_64F).var()
     if blur_score < 15: 
         return f"ANOMALI: Foto Buram Parah (Skor: {blur_score:.2f})"
@@ -83,7 +81,6 @@ def cek_anomali(image_bytes):
 # --- 4. UI STREAMLIT ---
 st.markdown('<p style="font-size: 2.5rem; font-weight: bold; color: #1E88E5;">🔍 Sistem Deteksi Anomali V2 (SOP)</p>', unsafe_allow_html=True)
 
-# Uploader & Filter di Sidebar
 with st.sidebar:
     st.header("📤 Upload & Filter")
     uploaded_file = st.file_uploader("Upload File Excel", type=["xlsx"])
@@ -133,12 +130,10 @@ if uploaded_file is not None:
             st.session_state.df_hasil = df
             st.success("Analisis Selesai!")
 
-# --- 5. TAMPILAN HASIL (SETELAH ANALISIS) ---
 if 'df_hasil' in st.session_state:
     df = st.session_state.df_hasil
     
     st.divider()
-    # Mengambil nilai filter dari sidebar
     current_filter = filter_status if 'filter_status' in locals() else "Semua"
     st.header(f"📊 Hasil Analisis: {current_filter}")
     
@@ -152,7 +147,6 @@ if 'df_hasil' in st.session_state:
         
     st.write(f"Menampilkan {len(df_filtered)} baris data.")
     
-    # Mengganti "None" atau string kosong dengan pesan yang lebih jelas
     df_filtered["Preview"] = df_filtered[kolom_foto].apply(
         lambda x: x if pd.notna(x) and str(x).strip().lower() not in ["", "nan", "none"] else "Tidak Ada Foto"
     )
