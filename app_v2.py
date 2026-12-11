@@ -47,24 +47,9 @@ def cek_anomali(image_bytes):
     # 🟡 LAPISAN 2: VALIDASI WAJAH (YOLO Face)
     wajah_results = model_wajah(img, verbose=False)
     
-    # Cek apakah ada wajah terdeteksi
     if not wajah_results[0].boxes:
         return "ANOMALI: Tidak Ada Wajah Manusia"
-    
-    # KARENA ANDA BILANG SELAMA WAJAH KELIHATAN SEDIKIT PUN NORMAL,
-    # KITA HAPUS ATURAN 15% DAN LANGSUNG ANGGAP NORMAL JIKA YOLO MENEMUKAN WAJAH.
-    # (Jika ingin tetap ada batas minimal, turunkan angkanya jadi 0.05 di bawah)
-    
-    # ada_wajah_valid = False
-    # for r in wajah_results:
-    #     for box in r.boxes:
-    #         x1, y1, x2, y2 = box.xyxy[0].tolist()
-    #         face_area = (x2 - x1) * (y2 - y1)
-    #         if face_area / (w * h) > 0.05: # Ubah ke 5% atau lebih kecil
-    #             ada_wajah_valid = True
-    #             break
-    # if not ada_wajah_valid:
-    #     return "ANOMALI: Wajah Terlalu Kecil/Kepotong"
+    # (Aturan 15% dihapus, selama ada wajah terdeteksi, dianggap lolos ke lapisan 3)
 
     # 🔵 LAPISAN 3: VALIDASI SUMBER FOTO (YOLO Layar)
     yolo_results = model_layar(img, verbose=False)
@@ -90,8 +75,6 @@ if uploaded_file is not None:
     if kolom_foto not in df.columns:
         st.error(f"Kolom '{kolom_foto}' tidak ditemukan di file Excel.")
     else:
-        st.info(f"Menggunakan kolom '{kolom_foto}' untuk memeriksa foto.")
-        
         if st.button("🚀 Mulai Analisis Semua Foto"):
             progress_bar = st.progress(0)
             status_text = st.empty()
@@ -120,34 +103,52 @@ if uploaded_file is not None:
                 progress_bar.progress((index + 1) / len(df))
             
             df["Status Foto"] = hasil_analisis
+            st.session_state.df_hasil = df  # Simpan ke session state
             st.success("Analisis Selesai!")
-            
-            # --- TAMPILKAN FOTO & HASIL ---
-            st.subheader("Hasil Analisis & Preview Foto")
-            for index, row in df.iterrows():
-                col1, col2 = st.columns([1, 3])
-                with col1:
-                    url = str(row[kolom_foto])
-                    if url and url.lower() != "nan":
-                        try:
-                            st.image(url, width=150)
-                        except:
-                            st.write("Gagal memuat gambar")
-                    else:
-                        st.write("Tidak ada foto")
-                with col2:
-                    st.write(f"**Nama:** {row.get('Nama Customer', '-')}")
-                    st.write(f"**Status:** {row['Status Foto']}")
-                    st.write(f"**Status Aplikasi:** {row.get('Status Aplikasi', '-')}")
-                st.divider()
-            
-            # Fitur Download
-            output = BytesIO()
-            with pd.ExcelWriter(output, engine='openpyxl') as writer:
-                df.to_excel(writer, index=False)
-            st.download_button(
-                label="📥 Download Hasil Analisis (Excel)",
-                data=output.getvalue(),
-                file_name="Hasil_Analisis_Anomali.xlsx",
-                mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-            )
+
+# --- 4. TAMPILAN HASIL (SETELAH ANALISIS) ---
+if 'df_hasil' in st.session_state:
+    df = st.session_state.df_hasil
+    
+    st.divider()
+    st.header("📊 Hasil Analisis")
+    
+    # Fitur Filter
+    filter_status = st.radio(
+        "Filter Berdasarkan Status:",
+        ["Semua", "Anomali Saja", "Normal Saja", "Diabaikan (Extend)"],
+        horizontal=True
+    )
+    
+    df_filtered = df.copy()
+    if filter_status == "Anomali Saja":
+        df_filtered = df[df["Status Foto"].str.contains("ANOMALI", na=False)]
+    elif filter_status == "Normal Saja":
+        df_filtered = df[df["Status Foto"].str.contains("NORMAL", na=False)]
+    elif filter_status == "Diabaikan (Extend)":
+        df_filtered = df[df["Status Foto"].str.contains("DIABAIKAN", na=False)]
+        
+    st.write(f"Menampilkan {len(df_filtered)} baris data.")
+    
+    # Tampilkan Tabel dengan Preview Foto
+    st.data_editor(
+        df_filtered[["Nama Customer", kolom_foto, "Status Foto", "Status Aplikasi"]],
+        column_config={
+            kolom_foto: st.column_config.ImageColumn("Preview Foto", width="medium"),
+            "Status Foto": st.column_config.TextColumn("Status AI", width="medium"),
+        },
+        hide_index=True,
+        use_container_width=True,
+        disabled=True # Agar tabel tidak bisa diedit
+    )
+    
+    # Fitur Download
+    output = BytesIO()
+    with pd.ExcelWriter(output, engine='openpyxl') as writer:
+        df.to_excel(writer, index=False)
+    st.download_button(
+        label="📥 Download Hasil Analisis Lengkap (Excel)",
+        data=output.getvalue(),
+        file_name="Hasil_Analisis_Anomali.xlsx",
+        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    )
