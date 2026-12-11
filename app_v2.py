@@ -3,7 +3,6 @@ import pandas as pd
 import cv2
 import numpy as np
 import requests
-import os
 from io import BytesIO
 from PIL import Image
 from ultralytics import YOLO
@@ -29,28 +28,13 @@ def load_models():
 
 model_layar, model_wajah = load_models()
 
-# --- 2. INISIALISASI DETEKSI WAJAH CADANGAN (OpenCV Haar Cascade) ---
-# Mengunduh file XML langsung dari GitHub dan menyimpannya di memori
-@st.cache_resource
-def load_haar_cascade():
-    cascade_path = "haarcascade_frontalface_default.xml"
-    if not os.path.exists(cascade_path):
-        url = "https://raw.githubusercontent.com/opencv/opencv/master/data/haarcascades/haarcascade_frontalface_default.xml"
-        r = requests.get(url)
-        with open(cascade_path, 'wb') as f:
-            f.write(r.content)
-    return cv2.CascadeClassifier(cascade_path)
-
-face_cascade = load_haar_cascade()
-
-# --- 3. FUNGSI SOP 3 LAPISAN ---
+# --- 2. FUNGSI SOP 3 LAPISAN (TANPA OPENCV HAAR CASCADE) ---
 def cek_anomali(image_bytes):
     img_array = np.asarray(bytearray(image_bytes), dtype=np.uint8)
     img = cv2.imdecode(img_array, cv2.IMREAD_COLOR)
     if img is None: return "ANOMALI: Gambar Rusak"
 
     gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
-    h, w = gray.shape
 
     # 🔴 LAPISAN 1: VALIDASI KUALITAS DASAR (OpenCV)
     if np.mean(gray) < 20: 
@@ -60,14 +44,11 @@ def cek_anomali(image_bytes):
     if blur_score < 15: 
         return f"ANOMALI: Foto Buram Parah (Skor: {blur_score:.2f})"
 
-    # 🟡 LAPISAN 2: VALIDASI WAJAH (YOLO Face + Cadangan OpenCV)
+    # 🟡 LAPISAN 2: VALIDASI WAJAH (Hanya YOLO Face)
     wajah_results = model_wajah(img, verbose=False)
     
     if not wajah_results[0].boxes:
-        # Jika YOLO gagal, coba deteksi dengan OpenCV Haar Cascade
-        faces_cv = face_cascade.detectMultiScale(gray, scaleFactor=1.1, minNeighbors=5, minSize=(30, 30))
-        if len(faces_cv) == 0:
-            return "ANOMALI: Tidak Ada Wajah Manusia"
+        return "ANOMALI: Tidak Ada Wajah Manusia"
 
     # 🔵 LAPISAN 3: VALIDASI SUMBER FOTO (YOLO Layar)
     yolo_results = model_layar(img, verbose=False)
@@ -78,7 +59,7 @@ def cek_anomali(image_bytes):
 
     return "NORMAL: Foto Nasabah Valid"
 
-# --- 4. UI STREAMLIT ---
+# --- 3. UI STREAMLIT ---
 st.markdown('<p style="font-size: 2.5rem; font-weight: bold; color: #1E88E5;">🔍 Sistem Deteksi Anomali V2 (SOP)</p>', unsafe_allow_html=True)
 
 with st.sidebar:
@@ -160,6 +141,16 @@ if 'df_hasil' in st.session_state:
         hide_index=True,
         use_container_width=True,
         disabled=True
+    )
+    
+    output = BytesIO()
+    with pd.ExcelWriter(output, engine='openpyxl') as writer:
+        df.to_excel(writer, index=False)
+    st.download_button(
+        label="📥 Download Hasil Analisis Lengkap (Excel)",
+        data=output.getvalue(),
+        file_name="Hasil_Analisis_Anomali.xlsx",
+        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
     )
     
     output = BytesIO()
