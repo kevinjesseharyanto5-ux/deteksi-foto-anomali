@@ -44,7 +44,6 @@ def cek_anomali(image_bytes):
 
     gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
 
-    # 🔴 LAPISAN 1: VALIDASI KUALITAS DASAR (OpenCV)
     if np.mean(gray) < 20: 
         return "ANOMALI: Foto Blank/Gelap"
     
@@ -52,13 +51,10 @@ def cek_anomali(image_bytes):
     if blur_score < 15: 
         return f"ANOMALI: Foto Buram Parah (Skor: {blur_score:.2f})"
 
-    # 🟡 LAPISAN 2: VALIDASI WAJAH (YOLO Face)
     wajah_results = model_wajah(img, verbose=False)
-    
     if not wajah_results[0].boxes:
         return "ANOMALI: Tidak Ada Wajah Manusia"
 
-    # 🔵 LAPISAN 3: VALIDASI SUMBER FOTO (YOLO Layar)
     yolo_results = model_layar(img, verbose=False)
     for r in yolo_results:
         for box in r.boxes:
@@ -82,7 +78,6 @@ with st.sidebar:
 
 if uploaded_file is not None:
     df = pd.read_excel(uploaded_file)
-    
     kolom_foto = "Foto Nasabah"
     
     if kolom_foto not in df.columns:
@@ -91,7 +86,6 @@ if uploaded_file is not None:
         if st.button("🚀 Mulai Analisis Semua Foto"):
             progress_bar = st.progress(0)
             status_text = st.empty()
-            
             hasil_analisis = []
             
             for index, row in df.iterrows():
@@ -121,7 +115,6 @@ if uploaded_file is not None:
 
 if 'df_hasil' in st.session_state:
     df = st.session_state.df_hasil
-    
     st.divider()
     current_filter = filter_status if 'filter_status' in locals() else "Semua"
     st.header(f"📊 Hasil Analisis: {current_filter}")
@@ -139,44 +132,89 @@ if 'df_hasil' in st.session_state:
     df_filtered["Preview"] = df_filtered[kolom_foto].apply(
         lambda x: x if pd.notna(x) and str(x).strip().lower() not in ["", "nan", "none"] else "Tidak Ada Foto"
     )
+
+    # --- LOGIKA KOREKSI DINAMIS ---
+    if current_filter == "Anomali Saja":
+        df_filtered["Koreksi"] = ""
+        edited_df = st.data_editor(
+            df_filtered[["Nama Customer", "Preview", "Status Foto", "Status Aplikasi", "Koreksi"]],
+            column_config={
+                "Preview": st.column_config.ImageColumn("Preview Foto", width="medium"),
+                "Status Foto": st.column_config.TextColumn("Status AI", width="medium"),
+                "Koreksi": st.column_config.SelectboxColumn(
+                    "Tandai Jika Normal",
+                    options=["", "NORMAL"],
+                    required=False
+                )
+            },
+            hide_index=True,
+            use_container_width=True,
+            key="editor_koreksi_anomali"
+        )
+        
+        if st.button("💾 Simpan Koreksi (Anomali -> Normal)"):
+            baris_dikoreksi = edited_df[edited_df["Koreksi"] != ""]
+            if len(baris_dikoreksi) == 0:
+                st.warning("Belum ada data yang dikoreksi.")
+            else:
+                berhasil = 0
+                for index, row in baris_dikoreksi.iterrows():
+                    url = row["Preview"]
+                    if url and url != "Tidak Ada Foto":
+                        supabase.table("koreksi_foto").insert({
+                            "url_foto": url,
+                            "label_benar": "NORMAL"
+                        }).execute()
+                        berhasil += 1
+                st.success(f"Berhasil menyimpan {berhasil} koreksi ke Supabase!")
+                st.rerun()
+
+    elif current_filter == "Normal Saja":
+        df_filtered["Koreksi"] = ""
+        edited_df = st.data_editor(
+            df_filtered[["Nama Customer", "Preview", "Status Foto", "Status Aplikasi", "Koreksi"]],
+            column_config={
+                "Preview": st.column_config.ImageColumn("Preview Foto", width="medium"),
+                "Status Foto": st.column_config.TextColumn("Status AI", width="medium"),
+                "Koreksi": st.column_config.SelectboxColumn(
+                    "Tandai Jika Anomali",
+                    options=["", "ANOMALI"],
+                    required=False
+                )
+            },
+            hide_index=True,
+            use_container_width=True,
+            key="editor_koreksi_normal"
+        )
+        
+        if st.button("💾 Simpan Koreksi (Normal -> Anomali)"):
+            baris_dikoreksi = edited_df[edited_df["Koreksi"] != ""]
+            if len(baris_dikoreksi) == 0:
+                st.warning("Belum ada data yang dikoreksi.")
+            else:
+                berhasil = 0
+                for index, row in baris_dikoreksi.iterrows():
+                    url = row["Preview"]
+                    if url and url != "Tidak Ada Foto":
+                        supabase.table("koreksi_foto").insert({
+                            "url_foto": url,
+                            "label_benar": "ANOMALI"
+                        }).execute()
+                        berhasil += 1
+                st.success(f"Berhasil menyimpan {berhasil} koreksi ke Supabase!")
+                st.rerun()
     
-    st.data_editor(
-        df_filtered[["Nama Customer", "Preview", "Status Foto", "Status Aplikasi"]],
-        column_config={
-            "Preview": st.column_config.ImageColumn("Preview Foto", width="medium"),
-            "Status Foto": st.column_config.TextColumn("Status AI", width="medium"),
-        },
-        hide_index=True,
-        use_container_width=True,
-        disabled=True
-    )
-    
-    # --- FITUR KOREKSI ---
-    st.divider()
-    st.subheader("💡 Koreksi Manual (Active Learning)")
-    st.write("Tandai hasil yang salah agar bisa dipakai untuk melatih ulang model di Colab nanti.")
-    
-    baris_ke = st.number_input("Masukkan nomor baris (index) yang ingin dikoreksi:", min_value=0, max_value=len(df)-1, step=1)
-    
-    col1, col2 = st.columns(2)
-    with col1:
-        if st.button("✅ Tandai Baris Ini NORMAL"):
-            url = df.iloc[baris_ke]["Foto Nasabah"]
-            if url:
-                supabase.table("koreksi_foto").insert({
-                    "url_foto": url,
-                    "label_benar": "NORMAL"
-                }).execute()
-                st.success("Koreksi NORMAL tersimpan ke Supabase!")
-    with col2:
-        if st.button("❌ Tandai Baris Ini ANOMALI"):
-            url = df.iloc[baris_ke]["Foto Nasabah"]
-            if url:
-                supabase.table("koreksi_foto").insert({
-                    "url_foto": url,
-                    "label_benar": "ANOMALI"
-                }).execute()
-                st.success("Koreksi ANOMALI tersimpan ke Supabase!")
+    else:
+        st.data_editor(
+            df_filtered[["Nama Customer", "Preview", "Status Foto", "Status Aplikasi"]],
+            column_config={
+                "Preview": st.column_config.ImageColumn("Preview Foto", width="medium"),
+                "Status Foto": st.column_config.TextColumn("Status AI", width="medium"),
+            },
+            hide_index=True,
+            use_container_width=True,
+            disabled=True
+        )
     
     # Fitur Download
     output = BytesIO()
