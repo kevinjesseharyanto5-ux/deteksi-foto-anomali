@@ -1,9 +1,6 @@
 streamlit
 opencv-python-headless
-mediapipe
 ultralytics
-supabase
 requests
 pillow
-pandas
-openpyxl
+numpy
