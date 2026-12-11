@@ -28,7 +28,11 @@ def load_models():
 
 model_layar, model_wajah = load_models()
 
-# --- 2. FUNGSI SOP 3 LAPISAN ---
+# --- 2. INISIALISASI DETEKSI WAJAH CADANGAN (OpenCV Haar Cascade) ---
+# Ini untuk berjaga-jaga jika YOLO Face gagal mendeteksi wajah yang menoleh/menunduk
+face_cascade = cv2.CascadeClassifier(cv2.data.haarcascades + 'haarcascade_frontalface_default.xml')
+
+# --- 3. FUNGSI SOP 3 LAPISAN ---
 def cek_anomali(image_bytes):
     img_array = np.asarray(bytearray(image_bytes), dtype=np.uint8)
     img = cv2.imdecode(img_array, cv2.IMREAD_COLOR)
@@ -38,18 +42,24 @@ def cek_anomali(image_bytes):
     h, w = gray.shape
 
     # 🔴 LAPISAN 1: VALIDASI KUALITAS DASAR (OpenCV)
+    # 1. Cek Blank/Gelap Total
     if np.mean(gray) < 20: 
         return "ANOMALI: Foto Blank/Gelap"
     
-    if cv2.Laplacian(gray, cv2.CV_64F).var() < 80: 
-        return "ANOMALI: Foto Buram"
+    # 2. Cek Buram (Threshold diturunkan ke 15 agar hanya buram parah yang tertangkap)
+    blur_score = cv2.Laplacian(gray, cv2.CV_64F).var()
+    if blur_score < 15: 
+        return f"ANOMALI: Foto Buram Parah (Skor: {blur_score:.2f})"
 
-    # 🟡 LAPISAN 2: VALIDASI WAJAH (YOLO Face)
+    # 🟡 LAPISAN 2: VALIDASI WAJAH (YOLO Face + Cadangan OpenCV)
     wajah_results = model_wajah(img, verbose=False)
     
     if not wajah_results[0].boxes:
-        return "ANOMALI: Tidak Ada Wajah Manusia"
-    # (Aturan 15% dihapus, selama ada wajah terdeteksi, dianggap lolos ke lapisan 3)
+        # Jika YOLO gagal, coba deteksi dengan OpenCV Haar Cascade
+        faces_cv = face_cascade.detectMultiScale(gray, scaleFactor=1.1, minNeighbors=5, minSize=(30, 30))
+        if len(faces_cv) == 0:
+            return "ANOMALI: Tidak Ada Wajah Manusia"
+        # Jika OpenCV menemukan wajah, kita anggap lolos ke lapisan 3
 
     # 🔵 LAPISAN 3: VALIDASI SUMBER FOTO (YOLO Layar)
     yolo_results = model_layar(img, verbose=False)
@@ -60,15 +70,22 @@ def cek_anomali(image_bytes):
 
     return "NORMAL: Foto Nasabah Valid"
 
-# --- 3. UI STREAMLIT ---
+# --- 4. UI STREAMLIT ---
 st.markdown('<p style="font-size: 2.5rem; font-weight: bold; color: #1E88E5;">🔍 Sistem Deteksi Anomali V2 (SOP)</p>', unsafe_allow_html=True)
-st.markdown('<p style="font-size: 1.2rem; color: #555;">Upload file Excel, sistem akan memeriksa setiap foto nasabah pada kolom "Foto Nasabah".</p>', unsafe_allow_html=True)
 
-uploaded_file = st.file_uploader("Upload File Excel (BOOKING HANDIL.xlsx)", type=["xlsx"])
+# Uploader & Filter di Sidebar
+with st.sidebar:
+    st.header("📤 Upload & Filter")
+    uploaded_file = st.file_uploader("Upload File Excel", type=["xlsx"])
+    
+    if uploaded_file is not None:
+        filter_status = st.radio(
+            "Filter Status:",
+            ["Semua", "Anomali Saja", "Normal Saja", "Diabaikan (Extend)"]
+        )
 
 if uploaded_file is not None:
     df = pd.read_excel(uploaded_file)
-    st.write(f"Berhasil membaca {len(df)} baris data.")
     
     kolom_foto = "Foto Nasabah"
     
@@ -90,7 +107,7 @@ if uploaded_file is not None:
                     url_foto = str(row[kolom_foto])
                     status_text.text(f"Menganalisis baris {index+1} dari {len(df)}...")
                     
-                    if url_foto == "" or url_foto.lower() == "nan":
+                    if url_foto == "" or url_foto.lower() == "nan" or url_foto.lower() == "none":
                         hasil_analisis.append("ANOMALI: Link Foto Kosong")
                     else:
                         try:
@@ -103,46 +120,44 @@ if uploaded_file is not None:
                 progress_bar.progress((index + 1) / len(df))
             
             df["Status Foto"] = hasil_analisis
-            st.session_state.df_hasil = df  # Simpan ke session state
+            st.session_state.df_hasil = df
             st.success("Analisis Selesai!")
 
-# --- 4. TAMPILAN HASIL (SETELAH ANALISIS) ---
+# --- 5. TAMPILAN HASIL (SETELAH ANALISIS) ---
 if 'df_hasil' in st.session_state:
     df = st.session_state.df_hasil
     
     st.divider()
-    st.header("📊 Hasil Analisis")
-    
-    # Fitur Filter
-    filter_status = st.radio(
-        "Filter Berdasarkan Status:",
-        ["Semua", "Anomali Saja", "Normal Saja", "Diabaikan (Extend)"],
-        horizontal=True
-    )
+    # Mengambil nilai filter dari sidebar (jika belum dipilih, default "Semua")
+    current_filter = filter_status if 'filter_status' in locals() else "Semua"
+    st.header(f"📊 Hasil Analisis: {current_filter}")
     
     df_filtered = df.copy()
-    if filter_status == "Anomali Saja":
+    if current_filter == "Anomali Saja":
         df_filtered = df[df["Status Foto"].str.contains("ANOMALI", na=False)]
-    elif filter_status == "Normal Saja":
+    elif current_filter == "Normal Saja":
         df_filtered = df[df["Status Foto"].str.contains("NORMAL", na=False)]
-    elif filter_status == "Diabaikan (Extend)":
+    elif current_filter == "Diabaikan (Extend)":
         df_filtered = df[df["Status Foto"].str.contains("DIABAIKAN", na=False)]
         
     st.write(f"Menampilkan {len(df_filtered)} baris data.")
     
-    # Tampilkan Tabel dengan Preview Foto
+    # Mengganti "None" atau string kosong dengan pesan yang lebih jelas
+    df_filtered["Preview"] = df_filtered[kolom_foto].apply(
+        lambda x: x if pd.notna(x) and str(x).strip().lower() not in ["", "nan", "none"] else "Tidak Ada Foto"
+    )
+    
     st.data_editor(
-        df_filtered[["Nama Customer", kolom_foto, "Status Foto", "Status Aplikasi"]],
+        df_filtered[["Nama Customer", "Preview", "Status Foto", "Status Aplikasi"]],
         column_config={
-            kolom_foto: st.column_config.ImageColumn("Preview Foto", width="medium"),
+            "Preview": st.column_config.ImageColumn("Preview Foto", width="medium"),
             "Status Foto": st.column_config.TextColumn("Status AI", width="medium"),
         },
         hide_index=True,
         use_container_width=True,
-        disabled=True # Agar tabel tidak bisa diedit
+        disabled=True
     )
     
-    # Fitur Download
     output = BytesIO()
     with pd.ExcelWriter(output, engine='openpyxl') as writer:
         df.to_excel(writer, index=False)
