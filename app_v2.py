@@ -1,4 +1,5 @@
 import streamlit as st
+import pandas as pd
 import cv2
 import numpy as np
 import requests
@@ -12,17 +13,13 @@ st.set_page_config(page_title="Deteksi Anomali V2 (SOP)", page_icon="🔍", layo
 # --- 1. MUAT MODEL YOLO (LAYAR & WAJAH) DARI SUPABASE ---
 @st.cache_resource(show_spinner="Mengunduh model AI...")
 def load_models():
-    # URL Model Layar (best.pt milikmu)
     url_model_layar = "https://zwetzowqctenqplfpqlj.supabase.co/storage/v1/object/public/model-anomali-v2/best.pt"
-    # URL Model Wajah (GANTI DENGAN URL YANG TADI KAMU COPY DARI SUPABASE)
     url_model_wajah = "https://zwetzowqctenqplfpqlj.supabase.co/storage/v1/object/public/model-anomali-v2/yolov8n-face.pt"
     
-    # Unduh model layar
     r1 = requests.get(url_model_layar)
     with open("best.pt", "wb") as f:
         f.write(r1.content)
     
-    # Unduh model wajah
     r2 = requests.get(url_model_wajah)
     with open("yolov8n-face.pt", "wb") as f:
         f.write(r2.content)
@@ -53,10 +50,8 @@ def cek_anomali(image_bytes):
     
     for r in wajah_results:
         for box in r.boxes:
-            # Koordinat bounding box
             x1, y1, x2, y2 = box.xyxy[0].tolist()
             face_area = (x2 - x1) * (y2 - y1)
-            # Proporsi wajah minimal 15% dari area gambar
             if face_area / (w * h) > 0.15:
                 ada_wajah_valid = True
                 break
@@ -77,32 +72,55 @@ def cek_anomali(image_bytes):
 
 # --- 3. UI STREAMLIT ---
 st.markdown('<p style="font-size: 2.5rem; font-weight: bold; color: #1E88E5;">🔍 Sistem Deteksi Anomali V2 (SOP)</p>', unsafe_allow_html=True)
-st.markdown('<p style="font-size: 1.2rem; color: #555;">Menggunakan OpenCV + YOLO (Layar & Wajah)</p>', unsafe_allow_html=True)
+st.markdown('<p style="font-size: 1.2rem; color: #555;">Upload file Excel, sistem akan memeriksa setiap foto nasabah pada kolom "Foto Nasabah".</p>', unsafe_allow_html=True)
 
-uploaded_file = st.file_uploader("Upload Foto Nasabah", type=["jpg", "jpeg", "png"])
+uploaded_file = st.file_uploader("Upload File Excel (BOOKING HANDIL.xlsx)", type=["xlsx"])
 
 if uploaded_file is not None:
-    image = Image.open(uploaded_file)
-    st.image(image, caption="Foto yang Diupload", use_container_width=True)
+    df = pd.read_excel(uploaded_file)
+    st.write(f"Berhasil membaca {len(df)} baris data.")
     
-    with st.spinner("Menganalisis foto dengan 3 lapisan SOP..."):
-        hasil = cek_anomali(uploaded_file.getvalue())
-        
-    st.divider()
-    if "NORMAL" in hasil:
-        st.success(f"✅ {hasil}")
+    # Kolom yang berisi link foto nasabah
+    kolom_foto = "Foto Nasabah"
+    
+    if kolom_foto not in df.columns:
+        st.error(f"Kolom '{kolom_foto}' tidak ditemukan di file Excel. Pastikan nama kolomnya sesuai.")
     else:
-        st.error(f"❌ {hasil}")
-
-    # --- 4. FITUR KOREKSI ---
-    st.markdown("#### 💡 Koreksi Manual")
-    st.write("Jika AI salah memprediksi, tandai foto ini untuk dilatih ulang minggu depan.")
-    
-    col1, col2 = st.columns(2)
-    with col1:
-        if st.button("Tandai Foto Ini NORMAL"):
-            st.info("Fitur koreksi akan diaktifkan setelah tabel Supabase dibuat.")
+        st.info(f"Menggunakan kolom '{kolom_foto}' untuk memeriksa foto.")
+        
+        if st.button("🚀 Mulai Analisis Semua Foto"):
+            progress_bar = st.progress(0)
+            status_text = st.empty()
             
-    with col2:
-        if st.button("Tandai Foto Ini ANOMALI"):
-            st.info("Fitur koreksi akan diaktifkan setelah tabel Supabase dibuat.")
+            hasil_analisis = []
+            
+            for index, row in df.iterrows():
+                url_foto = str(row[kolom_foto])
+                status_text.text(f"Menganalisis baris {index+1} dari {len(df)}...")
+                
+                if url_foto == "" or url_foto.lower() == "nan":
+                    hasil_analisis.append("ANOMALI: Link Foto Kosong")
+                else:
+                    try:
+                        response = requests.get(url_foto, timeout=10)
+                        hasil = cek_anomali(response.content)
+                        hasil_analisis.append(hasil)
+                    except Exception as e:
+                        hasil_analisis.append("ANOMALI: Gagal Mengunduh Foto")
+                
+                progress_bar.progress((index + 1) / len(df))
+            
+            df["Status Foto"] = hasil_analisis
+            st.success("Analisis Selesai!")
+            st.dataframe(df[["Nama Customer", kolom_foto, "Status Foto"]])
+            
+            # Fitur Download
+            output = BytesIO()
+            with pd.ExcelWriter(output, engine='openpyxl') as writer:
+                df.to_excel(writer, index=False)
+            st.download_button(
+                label="📥 Download Hasil Analisis (Excel)",
+                data=output.getvalue(),
+                file_name="Hasil_Analisis_Anomali.xlsx",
+                mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+            )
