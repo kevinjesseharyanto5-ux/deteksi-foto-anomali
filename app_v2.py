@@ -4,6 +4,7 @@ import cv2
 import numpy as np
 import requests
 from io import BytesIO
+from PIL import Image
 from ultralytics import YOLO
 
 # --- KONFIGURASI HALAMAN ---
@@ -45,20 +46,25 @@ def cek_anomali(image_bytes):
 
     # 🟡 LAPISAN 2: VALIDASI WAJAH (YOLO Face)
     wajah_results = model_wajah(img, verbose=False)
-    ada_wajah_valid = False
     
-    for r in wajah_results:
-        for box in r.boxes:
-            x1, y1, x2, y2 = box.xyxy[0].tolist()
-            face_area = (x2 - x1) * (y2 - y1)
-            if face_area / (w * h) > 0.15:
-                ada_wajah_valid = True
-                break
-                
+    # Cek apakah ada wajah terdeteksi
     if not wajah_results[0].boxes:
         return "ANOMALI: Tidak Ada Wajah Manusia"
-    elif not ada_wajah_valid:
-        return "ANOMALI: Wajah Terlalu Kecil/Kepotong"
+    
+    # KARENA ANDA BILANG SELAMA WAJAH KELIHATAN SEDIKIT PUN NORMAL,
+    # KITA HAPUS ATURAN 15% DAN LANGSUNG ANGGAP NORMAL JIKA YOLO MENEMUKAN WAJAH.
+    # (Jika ingin tetap ada batas minimal, turunkan angkanya jadi 0.05 di bawah)
+    
+    # ada_wajah_valid = False
+    # for r in wajah_results:
+    #     for box in r.boxes:
+    #         x1, y1, x2, y2 = box.xyxy[0].tolist()
+    #         face_area = (x2 - x1) * (y2 - y1)
+    #         if face_area / (w * h) > 0.05: # Ubah ke 5% atau lebih kecil
+    #             ada_wajah_valid = True
+    #             break
+    # if not ada_wajah_valid:
+    #     return "ANOMALI: Wajah Terlalu Kecil/Kepotong"
 
     # 🔵 LAPISAN 3: VALIDASI SUMBER FOTO (YOLO Layar)
     yolo_results = model_layar(img, verbose=False)
@@ -95,7 +101,6 @@ if uploaded_file is not None:
             for index, row in df.iterrows():
                 status_app = str(row.get("Status Aplikasi", "")).strip().lower()
                 
-                # 🟢 FILTER: Lewati jika status "extend"
                 if "extend" in status_app:
                     hasil_analisis.append("DIABAIKAN (Extend)")
                 else:
@@ -116,7 +121,25 @@ if uploaded_file is not None:
             
             df["Status Foto"] = hasil_analisis
             st.success("Analisis Selesai!")
-            st.dataframe(df[["Nama Customer", kolom_foto, "Status Foto"]])
+            
+            # --- TAMPILKAN FOTO & HASIL ---
+            st.subheader("Hasil Analisis & Preview Foto")
+            for index, row in df.iterrows():
+                col1, col2 = st.columns([1, 3])
+                with col1:
+                    url = str(row[kolom_foto])
+                    if url and url.lower() != "nan":
+                        try:
+                            st.image(url, width=150)
+                        except:
+                            st.write("Gagal memuat gambar")
+                    else:
+                        st.write("Tidak ada foto")
+                with col2:
+                    st.write(f"**Nama:** {row.get('Nama Customer', '-')}")
+                    st.write(f"**Status:** {row['Status Foto']}")
+                    st.write(f"**Status Aplikasi:** {row.get('Status Aplikasi', '-')}")
+                st.divider()
             
             # Fitur Download
             output = BytesIO()
