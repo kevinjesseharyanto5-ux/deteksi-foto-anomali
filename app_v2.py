@@ -28,21 +28,26 @@ def load_models():
 
 model_layar, model_wajah = load_models()
 
-# --- 2. FUNGSI DETEKSI GLARE (PANTULAN CAHAYA) ---
-def cek_glare_berlebihan(img):
+# --- 2. FUNGSI DETEKSI POLA MOIRÉ (FFT) ---
+def cek_pola_layar_fft(img):
     gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
-    # Threshold untuk mendeteksi area yang sangat terang (mendekati putih)
-    _, thresh = cv2.threshold(gray, 240, 255, cv2.THRESH_BINARY)
-    
-    # Hitung persentase area yang sangat terang
-    white_pixels = cv2.countNonZero(thresh)
-    total_pixels = img.shape[0] * img.shape[1]
-    glare_ratio = white_pixels / total_pixels
-    
-    # Jika area terang > 5% dari seluruh gambar, anggap glare berlebihan
-    if glare_ratio > 0.05:
-        return True, glare_ratio
-    return False, glare_ratio
+    h, w = gray.shape
+
+    # Transformasi Fourier
+    f = np.fft.fft2(gray)
+    fshift = np.fft.fftshift(f)
+    magnitude_spectrum = 20 * np.log(np.abs(fshift) + 1)
+
+    # Hitung rata-rata energi frekuensi tinggi di area pinggir
+    # (Pola Moiré menghasilkan banyak energi di frekuensi tinggi)
+    crow, ccol = h // 2, w // 2
+    high_freq_region = magnitude_spectrum[0:crow-30, 0:ccol-30]
+    avg_high_freq = np.mean(high_freq_region)
+
+    # Threshold ini perlu di-tuning. 110 adalah angka awal yang baik.
+    if avg_high_freq > 110:
+        return True, avg_high_freq
+    return False, avg_high_freq
 
 # --- 3. FUNGSI SOP 3 LAPISAN ---
 def cek_anomali(image_bytes):
@@ -60,10 +65,10 @@ def cek_anomali(image_bytes):
     if blur_score < 15: 
         return f"ANOMALI: Foto Buram Parah (Skor: {blur_score:.2f})"
 
-    # --- TAMBAHAN BARU: CEK GLARE BERLEBIHAN ---
-    is_glare, ratio = cek_glare_berlebihan(img)
-    if is_glare:
-        return f"ANOMALI: Terdeteksi Pantulan Cahaya Layar (Glare {ratio*100:.1f}%)"
+    # --- DETEKSI POLA LAYAR (FFT) ---
+    is_layar_fft, fft_score = cek_pola_layar_fft(img)
+    if is_layar_fft:
+        return f"ANOMALI: Foto dari Layar Komputer (Pola Moiré, skor: {fft_score:.1f})"
 
     # 🟡 LAPISAN 2: VALIDASI WAJAH (Hanya YOLO Face)
     wajah_results = model_wajah(img, verbose=False)
@@ -132,7 +137,6 @@ if uploaded_file is not None:
             st.session_state.df_hasil = df
             st.success("Analisis Selesai!")
 
-# --- 5. TAMPILAN HASIL (SETELAH ANALISIS) ---
 if 'df_hasil' in st.session_state:
     df = st.session_state.df_hasil
     
@@ -165,7 +169,6 @@ if 'df_hasil' in st.session_state:
         disabled=True
     )
     
-    # Hanya ada SATU tombol download, dengan key unik
     output = BytesIO()
     with pd.ExcelWriter(output, engine='openpyxl') as writer:
         df.to_excel(writer, index=False)
