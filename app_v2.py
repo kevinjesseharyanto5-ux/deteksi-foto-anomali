@@ -28,7 +28,23 @@ def load_models():
 
 model_layar, model_wajah = load_models()
 
-# --- 2. FUNGSI SOP 3 LAPISAN (TANPA OPENCV HAAR CASCADE) ---
+# --- 2. FUNGSI DETEKSI GLARE (PANTULAN CAHAYA) ---
+def cek_glare_berlebihan(img):
+    gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+    # Threshold untuk mendeteksi area yang sangat terang (mendekati putih)
+    _, thresh = cv2.threshold(gray, 240, 255, cv2.THRESH_BINARY)
+    
+    # Hitung persentase area yang sangat terang
+    white_pixels = cv2.countNonZero(thresh)
+    total_pixels = img.shape[0] * img.shape[1]
+    glare_ratio = white_pixels / total_pixels
+    
+    # Jika area terang > 5% dari seluruh gambar, anggap glare berlebihan
+    if glare_ratio > 0.05:
+        return True, glare_ratio
+    return False, glare_ratio
+
+# --- 3. FUNGSI SOP 3 LAPISAN ---
 def cek_anomali(image_bytes):
     img_array = np.asarray(bytearray(image_bytes), dtype=np.uint8)
     img = cv2.imdecode(img_array, cv2.IMREAD_COLOR)
@@ -43,6 +59,11 @@ def cek_anomali(image_bytes):
     blur_score = cv2.Laplacian(gray, cv2.CV_64F).var()
     if blur_score < 15: 
         return f"ANOMALI: Foto Buram Parah (Skor: {blur_score:.2f})"
+
+    # --- TAMBAHAN BARU: CEK GLARE BERLEBIHAN ---
+    is_glare, ratio = cek_glare_berlebihan(img)
+    if is_glare:
+        return f"ANOMALI: Terdeteksi Pantulan Cahaya Layar (Glare {ratio*100:.1f}%)"
 
     # 🟡 LAPISAN 2: VALIDASI WAJAH (Hanya YOLO Face)
     wajah_results = model_wajah(img, verbose=False)
@@ -59,7 +80,7 @@ def cek_anomali(image_bytes):
 
     return "NORMAL: Foto Nasabah Valid"
 
-# --- 3. UI STREAMLIT ---
+# --- 4. UI STREAMLIT ---
 st.markdown('<p style="font-size: 2.5rem; font-weight: bold; color: #1E88E5;">🔍 Sistem Deteksi Anomali V2 (SOP)</p>', unsafe_allow_html=True)
 
 with st.sidebar:
@@ -111,6 +132,7 @@ if uploaded_file is not None:
             st.session_state.df_hasil = df
             st.success("Analisis Selesai!")
 
+# --- 5. TAMPILAN HASIL (SETELAH ANALISIS) ---
 if 'df_hasil' in st.session_state:
     df = st.session_state.df_hasil
     
@@ -143,6 +165,7 @@ if 'df_hasil' in st.session_state:
         disabled=True
     )
     
+    # Hanya ada SATU tombol download, dengan key unik
     output = BytesIO()
     with pd.ExcelWriter(output, engine='openpyxl') as writer:
         df.to_excel(writer, index=False)
@@ -150,16 +173,6 @@ if 'df_hasil' in st.session_state:
         label="📥 Download Hasil Analisis Lengkap (Excel)",
         data=output.getvalue(),
         file_name="Hasil_Analisis_Anomali.xlsx",
-        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        key="download_excel_hasil"
     )
-    
-    output = BytesIO()
-    with pd.ExcelWriter(output, engine='openpyxl') as writer:
-        df.to_excel(writer, index=False)
-    st.download_button(
-    label="📥 Download Hasil Analisis Lengkap (Excel)",
-    data=output.getvalue(),
-    file_name="Hasil_Analisis_Anomali.xlsx",
-    mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-    key="download_excel_hasil"  # <-- Tambahkan baris ini
-)
