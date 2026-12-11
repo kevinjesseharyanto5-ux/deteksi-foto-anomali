@@ -28,28 +28,7 @@ def load_models():
 
 model_layar, model_wajah = load_models()
 
-# --- 2. FUNGSI DETEKSI POLA MOIRÉ (FFT) ---
-def cek_pola_layar_fft(img):
-    gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
-    h, w = gray.shape
-
-    # Transformasi Fourier
-    f = np.fft.fft2(gray)
-    fshift = np.fft.fftshift(f)
-    magnitude_spectrum = 20 * np.log(np.abs(fshift) + 1)
-
-    # Hitung rata-rata energi frekuensi tinggi di area pinggir
-    # (Pola Moiré menghasilkan banyak energi di frekuensi tinggi)
-    crow, ccol = h // 2, w // 2
-    high_freq_region = magnitude_spectrum[0:crow-30, 0:ccol-30]
-    avg_high_freq = np.mean(high_freq_region)
-
-    # Threshold ini perlu di-tuning. 110 adalah angka awal yang baik.
-    if avg_high_freq > 110:
-        return True, avg_high_freq
-    return False, avg_high_freq
-
-# --- 3. FUNGSI SOP 3 LAPISAN ---
+# --- 2. FUNGSI SOP 3 LAPISAN (VERSI BERSIH) ---
 def cek_anomali(image_bytes):
     img_array = np.asarray(bytearray(image_bytes), dtype=np.uint8)
     img = cv2.imdecode(img_array, cv2.IMREAD_COLOR)
@@ -61,16 +40,12 @@ def cek_anomali(image_bytes):
     if np.mean(gray) < 20: 
         return "ANOMALI: Foto Blank/Gelap"
     
+    # Threshold buram parah (angka 15)
     blur_score = cv2.Laplacian(gray, cv2.CV_64F).var()
     if blur_score < 15: 
         return f"ANOMALI: Foto Buram Parah (Skor: {blur_score:.2f})"
 
-    # --- DETEKSI POLA LAYAR (FFT) ---
-    is_layar_fft, fft_score = cek_pola_layar_fft(img)
-    if is_layar_fft:
-        return f"ANOMALI: Foto dari Layar Komputer (Pola Moiré, skor: {fft_score:.1f})"
-
-    # 🟡 LAPISAN 2: VALIDASI WAJAH (Hanya YOLO Face)
+    # 🟡 LAPISAN 2: VALIDASI WAJAH (YOLO Face)
     wajah_results = model_wajah(img, verbose=False)
     
     if not wajah_results[0].boxes:
@@ -85,7 +60,7 @@ def cek_anomali(image_bytes):
 
     return "NORMAL: Foto Nasabah Valid"
 
-# --- 4. UI STREAMLIT ---
+# --- 3. UI STREAMLIT ---
 st.markdown('<p style="font-size: 2.5rem; font-weight: bold; color: #1E88E5;">🔍 Sistem Deteksi Anomali V2 (SOP)</p>', unsafe_allow_html=True)
 
 with st.sidebar:
