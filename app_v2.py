@@ -6,9 +6,17 @@ import requests
 from io import BytesIO
 from PIL import Image
 from ultralytics import YOLO
+from supabase import create_client
 
 # --- KONFIGURASI HALAMAN ---
 st.set_page_config(page_title="Deteksi Anomali V2 (SOP)", page_icon="🔍", layout="wide")
+
+# --- INISIALISASI SUPABASE ---
+@st.cache_resource
+def init_supabase():
+    return create_client(st.secrets["SUPABASE_URL"], st.secrets["SUPABASE_KEY"])
+
+supabase = init_supabase()
 
 # --- 1. MUAT MODEL YOLO (LAYAR & WAJAH) DARI SUPABASE ---
 @st.cache_resource(show_spinner="Mengunduh model AI...")
@@ -40,7 +48,6 @@ def cek_anomali(image_bytes):
     if np.mean(gray) < 20: 
         return "ANOMALI: Foto Blank/Gelap"
     
-    # Threshold buram parah (angka 15)
     blur_score = cv2.Laplacian(gray, cv2.CV_64F).var()
     if blur_score < 15: 
         return f"ANOMALI: Foto Buram Parah (Skor: {blur_score:.2f})"
@@ -144,6 +151,34 @@ if 'df_hasil' in st.session_state:
         disabled=True
     )
     
+    # --- FITUR KOREKSI ---
+    st.divider()
+    st.subheader("💡 Koreksi Manual (Active Learning)")
+    st.write("Tandai hasil yang salah agar bisa dipakai untuk melatih ulang model di Colab nanti.")
+    
+    baris_ke = st.number_input("Masukkan nomor baris (index) yang ingin dikoreksi:", min_value=0, max_value=len(df)-1, step=1)
+    
+    col1, col2 = st.columns(2)
+    with col1:
+        if st.button("✅ Tandai Baris Ini NORMAL"):
+            url = df.iloc[baris_ke]["Foto Nasabah"]
+            if url:
+                supabase.table("koreksi_foto").insert({
+                    "url_foto": url,
+                    "label_benar": "NORMAL"
+                }).execute()
+                st.success("Koreksi NORMAL tersimpan ke Supabase!")
+    with col2:
+        if st.button("❌ Tandai Baris Ini ANOMALI"):
+            url = df.iloc[baris_ke]["Foto Nasabah"]
+            if url:
+                supabase.table("koreksi_foto").insert({
+                    "url_foto": url,
+                    "label_benar": "ANOMALI"
+                }).execute()
+                st.success("Koreksi ANOMALI tersimpan ke Supabase!")
+    
+    # Fitur Download
     output = BytesIO()
     with pd.ExcelWriter(output, engine='openpyxl') as writer:
         df.to_excel(writer, index=False)
