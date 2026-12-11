@@ -133,76 +133,56 @@ if 'df_hasil' in st.session_state:
         lambda x: x if pd.notna(x) and str(x).strip().lower() not in ["", "nan", "none"] else "Tidak Ada Foto"
     )
 
-    # --- LOGIKA KOREKSI DINAMIS ---
-    if current_filter == "Anomali Saja":
+    # --- LOGIKA KOREKSI DINAMIS (DUA PILIHAN) ---
+    if current_filter in ["Anomali Saja", "Normal Saja"]:
         df_filtered["Koreksi"] = ""
+        
         edited_df = st.data_editor(
             df_filtered[["Nama Customer", "Preview", "Status Foto", "Status Aplikasi", "Koreksi"]],
             column_config={
                 "Preview": st.column_config.ImageColumn("Preview Foto", width="medium"),
                 "Status Foto": st.column_config.TextColumn("Status AI", width="medium"),
                 "Koreksi": st.column_config.SelectboxColumn(
-                    "Tandai Jika Normal",
-                    options=["", "NORMAL"],
+                    "Koreksi Manual",
+                    help="Pilih label yang benar",
+                    options=["", "NORMAL", "ANOMALI"], # Dua pilihan
                     required=False
                 )
             },
             hide_index=True,
             use_container_width=True,
-            key="editor_koreksi_anomali"
+            key=f"editor_koreksi_{current_filter}"
         )
         
-        if st.button("💾 Simpan Koreksi (Anomali -> Normal)"):
+        if st.button(f"💾 Simpan Koreksi ({current_filter})"):
             baris_dikoreksi = edited_df[edited_df["Koreksi"] != ""]
+            
             if len(baris_dikoreksi) == 0:
                 st.warning("Belum ada data yang dikoreksi.")
             else:
                 berhasil = 0
+                # Kumpulkan URL yang sudah dikoreksi untuk dihapus dari tampilan
+                urls_dikoreksi = []
+                
                 for index, row in baris_dikoreksi.iterrows():
                     url = row["Preview"]
+                    label = row["Koreksi"]
                     if url and url != "Tidak Ada Foto":
-                        supabase.table("koreksi_foto").insert({
-                            "url_foto": url,
-                            "label_benar": "NORMAL"
-                        }).execute()
-                        berhasil += 1
-                st.success(f"Berhasil menyimpan {berhasil} koreksi ke Supabase!")
-                st.rerun()
-
-    elif current_filter == "Normal Saja":
-        df_filtered["Koreksi"] = ""
-        edited_df = st.data_editor(
-            df_filtered[["Nama Customer", "Preview", "Status Foto", "Status Aplikasi", "Koreksi"]],
-            column_config={
-                "Preview": st.column_config.ImageColumn("Preview Foto", width="medium"),
-                "Status Foto": st.column_config.TextColumn("Status AI", width="medium"),
-                "Koreksi": st.column_config.SelectboxColumn(
-                    "Tandai Jika Anomali",
-                    options=["", "ANOMALI"],
-                    required=False
-                )
-            },
-            hide_index=True,
-            use_container_width=True,
-            key="editor_koreksi_normal"
-        )
-        
-        if st.button("💾 Simpan Koreksi (Normal -> Anomali)"):
-            baris_dikoreksi = edited_df[edited_df["Koreksi"] != ""]
-            if len(baris_dikoreksi) == 0:
-                st.warning("Belum ada data yang dikoreksi.")
-            else:
-                berhasil = 0
-                for index, row in baris_dikoreksi.iterrows():
-                    url = row["Preview"]
-                    if url and url != "Tidak Ada Foto":
-                        supabase.table("koreksi_foto").insert({
-                            "url_foto": url,
-                            "label_benar": "ANOMALI"
-                        }).execute()
-                        berhasil += 1
-                st.success(f"Berhasil menyimpan {berhasil} koreksi ke Supabase!")
-                st.rerun()
+                        try:
+                            supabase.table("koreksi_foto").insert({
+                                "url_foto": url,
+                                "label_benar": label
+                            }).execute()
+                            berhasil += 1
+                            urls_dikoreksi.append(url)
+                        except Exception as e:
+                            st.error(f"Gagal menyimpan baris {index}: {e}")
+                
+                if berhasil > 0:
+                    st.success(f"Berhasil menyimpan {berhasil} koreksi ke Supabase!")
+                    # Hapus baris yang sudah dikoreksi dari session state
+                    st.session_state.df_hasil = df[~df[kolom_foto].isin(urls_dikoreksi)]
+                    st.rerun()
     
     else:
         st.data_editor(
