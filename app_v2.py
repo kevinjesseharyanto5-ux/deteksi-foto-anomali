@@ -46,16 +46,21 @@ def load_models():
         num_ftrs = model_layar.classifier[2].in_features
         model_layar.classifier[2] = torch.nn.Linear(num_ftrs, 2) 
         
-        # --- PERBAIKAN: Membaca isi 'model_state_dict' dari dalam checkpoint ---
+        # Muat checkpoint
         checkpoint = torch.load(model_path, map_location=torch.device('cpu'))
+        state_dict = checkpoint['model_state_dict']
         
-        # Karena file Anda berbentuk dictionary, kita ambil isi state_dict-nya
-        if 'model_state_dict' in checkpoint:
-            state_dict = checkpoint['model_state_dict']
-        else:
-            state_dict = checkpoint # Jaga-jaga jika formatnya berbeda
-
-        model_layar.load_state_dict(state_dict)
+        # --- PERBAIKAN: Membersihkan prefix nama layer ---
+        new_state_dict = {}
+        for k, v in state_dict.items():
+            if k.startswith('model.'):
+                new_state_dict[k[6:]] = v
+            elif k.startswith('module.'):
+                new_state_dict[k[7:]] = v
+            else:
+                new_state_dict[k] = v
+                
+        model_layar.load_state_dict(new_state_dict)
         model_layar.eval() # Mode prediksi
     except Exception as e:
         st.error(f"Gagal memuat model ConvNeXt: {e}")
@@ -255,4 +260,3 @@ if 'df_hasil' in st.session_state:
         mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         key="download_excel_hasil"
     )
-    
