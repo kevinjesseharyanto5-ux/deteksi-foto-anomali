@@ -46,8 +46,15 @@ def load_models():
         num_ftrs = model_layar.classifier[2].in_features
         model_layar.classifier[2] = torch.nn.Linear(num_ftrs, 2) 
         
-        # Muat bobot (state_dict)
-        state_dict = torch.load(model_path, map_location=torch.device('cpu'))
+        # --- PERBAIKAN: Membaca isi 'model_state_dict' dari dalam checkpoint ---
+        checkpoint = torch.load(model_path, map_location=torch.device('cpu'))
+        
+        # Karena file Anda berbentuk dictionary, kita ambil isi state_dict-nya
+        if 'model_state_dict' in checkpoint:
+            state_dict = checkpoint['model_state_dict']
+        else:
+            state_dict = checkpoint # Jaga-jaga jika formatnya berbeda
+
         model_layar.load_state_dict(state_dict)
         model_layar.eval() # Mode prediksi
     except Exception as e:
