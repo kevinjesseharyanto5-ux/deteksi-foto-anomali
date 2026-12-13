@@ -39,10 +39,8 @@ def load_models():
             filename="best_model (1).pth"
         )
         
-        # Inisialisasi arsitektur ConvNeXt-Tiny
+        # Inisialisasi arsitektur
         model_layar = models.convnext_tiny(weights=None)
-        
-        # Sesuaikan layer terakhir untuk 2 kelas (0: Direct, 1: Screen)
         num_ftrs = model_layar.classifier[2].in_features
         model_layar.classifier[2] = torch.nn.Linear(num_ftrs, 2) 
         
@@ -50,18 +48,17 @@ def load_models():
         checkpoint = torch.load(model_path, map_location=torch.device('cpu'))
         state_dict = checkpoint['model_state_dict']
         
-        # --- PERBAIKAN: Membersihkan prefix nama layer ---
-        new_state_dict = {}
-        for k, v in state_dict.items():
-            if k.startswith('model.'):
-                new_state_dict[k[6:]] = v
-            elif k.startswith('module.'):
-                new_state_dict[k[7:]] = v
-            else:
-                new_state_dict[k] = v
-                
-        model_layar.load_state_dict(new_state_dict)
-        model_layar.eval() # Mode prediksi
+        # --- BAGIAN DEBUG: Tampilkan nama kunci asli ke layar ---
+        kunci_asli = list(state_dict.keys())
+        st.write("### 🔍 5 Nama Kunci Asli di File .pth Anda:")
+        for k in kunci_asli[:5]:
+            st.write(f"- `{k}`")
+        # --------------------------------------------------------
+
+        # Coba muat langsung (kemungkinan besar akan error lagi, tapi kita sudah dapat petunjuk)
+        model_layar.load_state_dict(state_dict)
+        model_layar.eval()
+        
     except Exception as e:
         st.error(f"Gagal memuat model ConvNeXt: {e}")
         model_layar = None
