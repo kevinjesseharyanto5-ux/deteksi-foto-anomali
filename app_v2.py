@@ -7,9 +7,13 @@ from io import BytesIO
 from PIL import Image
 from ultralytics import YOLO
 from supabase import create_client
+import torch
+import torchvision.transforms as transforms
+import torchvision.models as models
+from huggingface_hub import hf_hub_download
 
 # --- KONFIGURASI HALAMAN ---
-st.set_page_config(page_title="Deteksi Anomali V2 (SOP)", page_icon="🔍", layout="wide")
+st.set_page_config(page_title="Deteksi Anomali V3 (ConvNeXt)", page_icon="🔍", layout="wide")
 
 # --- INISIALISASI SUPABASE ---
 @st.cache_resource
@@ -18,53 +22,94 @@ def init_supabase():
 
 supabase = init_supabase()
 
-# --- 1. MUAT MODEL YOLO (LAYAR & WAJAH) DARI SUPABASE ---
-@st.cache_resource(show_spinner="Mengunduh model AI...")
+# --- 1. MUAT MODEL (YOLO WAJAH + CONVNEXT LAYAR) ---
+@st.cache_resource(show_spinner="Mengunduh model AI (ConvNeXt & YOLO)...")
 def load_models():
-    url_model_layar = "https://zwetzowqctenqplfpqlj.supabase.co/storage/v1/object/public/model-anomali-v2/best.pt"
+    # A. Unduh & Muat YOLO Wajah dari Supabase
     url_model_wajah = "https://zwetzowqctenqplfpqlj.supabase.co/storage/v1/object/public/model-anomali-v2/yolov8n-face.pt"
-    
-    r1 = requests.get(url_model_layar)
-    with open("best.pt", "wb") as f:
-        f.write(r1.content)
-    
-    r2 = requests.get(url_model_wajah)
+    r_wajah = requests.get(url_model_wajah)
     with open("yolov8n-face.pt", "wb") as f:
-        f.write(r2.content)
+        f.write(r_wajah.content)
+    model_wajah = YOLO("yolov8n-face.pt")
+
+    # B. Unduh & Muat ConvNeXt-Tiny dari Hugging Face Hub
+    try:
+        model_path = hf_hub_download(
+            repo_id="Kevin1611/Model-Layar-ConvNext", 
+            filename="best_model (1).pth"
+        )
         
-    return YOLO("best.pt"), YOLO("yolov8n-face.pt")
+        # Inisialisasi arsitektur ConvNeXt-Tiny
+        model_layar = models.convnext_tiny(weights=None)
+        
+        # Sesuaikan layer terakhir untuk 2 kelas (0: Direct, 1: Screen)
+        num_ftrs = model_layar.classifier[2].in_features
+        model_layar.classifier[2] = torch.nn.Linear(num_ftrs, 2) 
+        
+        # Muat bobot (state_dict)
+        state_dict = torch.load(model_path, map_location=torch.device('cpu'))
+        model_layar.load_state_dict(state_dict)
+        model_layar.eval() # Mode prediksi
+    except Exception as e:
+        st.error(f"Gagal memuat model ConvNeXt: {e}")
+        model_layar = None
 
-model_layar, model_wajah = load_models()
+    return model_wajah, model_layar
 
-# --- 2. FUNGSI SOP 3 LAPISAN (VERSI BERSIH) ---
+model_wajah, model_convnext = load_models()
+
+# --- 2. FUNGSI SOP 4 LAPISAN ---
 def cek_anomali(image_bytes):
     img_array = np.asarray(bytearray(image_bytes), dtype=np.uint8)
-    img = cv2.imdecode(img_array, cv2.IMREAD_COLOR)
-    if img is None: return "ANOMALI: Gambar Rusak"
+    img_bgr = cv2.imdecode(img_array, cv2.IMREAD_COLOR)
+    if img_bgr is None: return "ANOMALI: Gambar Rusak"
 
-    gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+    gray = cv2.cvtColor(img_bgr, cv2.COLOR_BGR2GRAY)
 
+    # Lapisan 1: Deteksi Gelap
     if np.mean(gray) < 20: 
         return "ANOMALI: Foto Blank/Gelap"
     
+    # Lapisan 2: Deteksi Buram
     blur_score = cv2.Laplacian(gray, cv2.CV_64F).var()
     if blur_score < 15: 
         return f"ANOMALI: Foto Buram Parah (Skor: {blur_score:.2f})"
 
-    wajah_results = model_wajah(img, verbose=False)
+    # Lapisan 3: Deteksi Wajah (YOLO)
+    wajah_results = model_wajah(img_bgr, verbose=False)
     if not wajah_results[0].boxes:
         return "ANOMALI: Tidak Ada Wajah Manusia"
 
-    yolo_results = model_layar(img, verbose=False)
-    for r in yolo_results:
-        for box in r.boxes:
-            if model_layar.names[int(box.cls[0])] == "foto_layar":
-                return "ANOMALI: Foto dari Layar Komputer"
+    # Lapisan 4: Deteksi Foto Layar (CONVNEXT-TINY)
+    if model_convnext is not None:
+        # Konversi BGR (OpenCV) ke RGB (PIL)
+        img_rgb = cv2.cvtColor(img_bgr, cv2.COLOR_BGR2RGB)
+        img_pil = Image.fromarray(img_rgb)
+        
+        # Preprocessing standar ConvNeXt
+        preprocess = transforms.Compose([
+            transforms.Resize(256),
+            transforms.CenterCrop(224),
+            transforms.ToTensor(),
+            transforms.Normalize(mean=[0.485, 0.456, 0.406], std=[0.229, 0.224, 0.225]),
+        ])
+        img_tensor = preprocess(img_pil).unsqueeze(0)
+        
+        with torch.no_grad():
+            outputs = model_convnext(img_tensor)
+            probabilities = torch.nn.functional.softmax(outputs[0], dim=0)
+            
+            # Kelas 0: Direct, Kelas 1: Screen. Kita cek probabilitas kelas 1
+            skor_layar = probabilities[1].item()
+
+        # Jika probabilitas foto layar > 50%, anggap ANOMALI
+        if skor_layar > 0.50: 
+            return f"ANOMALI: Foto Layar (ConvNeXt: {skor_layar*100:.1f}%)"
 
     return "NORMAL: Foto Nasabah Valid"
 
 # --- 3. UI STREAMLIT ---
-st.markdown('<p style="font-size: 2.5rem; font-weight: bold; color: #1E88E5;">🔍 Sistem Deteksi Anomali V2 (SOP)</p>', unsafe_allow_html=True)
+st.markdown('<p style="font-size: 2.5rem; font-weight: bold; color: #1E88E5;">🔍 Sistem Deteksi Anomali V3 (ConvNeXt)</p>', unsafe_allow_html=True)
 
 with st.sidebar:
     st.header("📤 Upload & Filter")
@@ -133,7 +178,6 @@ if 'df_hasil' in st.session_state:
         lambda x: x if pd.notna(x) and str(x).strip().lower() not in ["", "nan", "none"] else "Tidak Ada Foto"
     )
 
-    # --- LOGIKA KOREKSI DINAMIS (DUA PILIHAN) ---
     if current_filter in ["Anomali Saja", "Normal Saja"]:
         df_filtered["Koreksi"] = ""
         
@@ -145,7 +189,7 @@ if 'df_hasil' in st.session_state:
                 "Koreksi": st.column_config.SelectboxColumn(
                     "Koreksi Manual",
                     help="Pilih label yang benar",
-                    options=["", "NORMAL", "ANOMALI"], # Dua pilihan
+                    options=["", "NORMAL", "ANOMALI"],
                     required=False
                 )
             },
@@ -161,7 +205,6 @@ if 'df_hasil' in st.session_state:
                 st.warning("Belum ada data yang dikoreksi.")
             else:
                 berhasil = 0
-                # Kumpulkan URL yang sudah dikoreksi untuk dihapus dari tampilan
                 urls_dikoreksi = []
                 
                 for index, row in baris_dikoreksi.iterrows():
@@ -180,7 +223,6 @@ if 'df_hasil' in st.session_state:
                 
                 if berhasil > 0:
                     st.success(f"Berhasil menyimpan {berhasil} koreksi ke Supabase!")
-                    # Hapus baris yang sudah dikoreksi dari session state
                     st.session_state.df_hasil = df[~df[kolom_foto].isin(urls_dikoreksi)]
                     st.rerun()
     
@@ -196,7 +238,6 @@ if 'df_hasil' in st.session_state:
             disabled=True
         )
     
-    # Fitur Download
     output = BytesIO()
     with pd.ExcelWriter(output, engine='openpyxl') as writer:
         df.to_excel(writer, index=False)
