@@ -8,3 +8,4 @@ requests
 supabase
 ultralytics
 huggingface_hub
+timm
