@@ -9,7 +9,7 @@ from ultralytics import YOLO
 from supabase import create_client
 import torch
 import torchvision.transforms as transforms
-import torchvision.models as models
+import timm # <-- TAMBAHAN BARU
 from huggingface_hub import hf_hub_download
 
 # --- KONFIGURASI HALAMAN ---
@@ -39,26 +39,16 @@ def load_models():
             filename="best_model (1).pth"
         )
         
-        # Inisialisasi arsitektur
-        model_layar = models.convnext_tiny(weights=None)
-        num_ftrs = model_layar.classifier[2].in_features
-        model_layar.classifier[2] = torch.nn.Linear(num_ftrs, 2) 
+        # Inisialisasi arsitektur menggunakan TIMM (sesuai file Anda)
+        model_layar = timm.create_model('convnext_tiny', pretrained=False, num_classes=2)
         
         # Muat checkpoint
         checkpoint = torch.load(model_path, map_location=torch.device('cpu'))
         state_dict = checkpoint['model_state_dict']
         
-        # --- BAGIAN DEBUG: Tampilkan nama kunci asli ke layar ---
-        kunci_asli = list(state_dict.keys())
-        st.write("### 🔍 5 Nama Kunci Asli di File .pth Anda:")
-        for k in kunci_asli[:5]:
-            st.write(f"- `{k}`")
-        # --------------------------------------------------------
-
-        # Coba muat langsung (kemungkinan besar akan error lagi, tapi kita sudah dapat petunjuk)
+        # Muat bobot
         model_layar.load_state_dict(state_dict)
-        model_layar.eval()
-        
+        model_layar.eval() # Mode prediksi
     except Exception as e:
         st.error(f"Gagal memuat model ConvNeXt: {e}")
         model_layar = None
@@ -89,13 +79,13 @@ def cek_anomali(image_bytes):
     if not wajah_results[0].boxes:
         return "ANOMALI: Tidak Ada Wajah Manusia"
 
-    # Lapisan 4: Deteksi Foto Layar (CONVNEXT-TINY)
+    # Lapisan 4: Deteksi Foto Layar (CONVNEXT-TINY via TIMM)
     if model_convnext is not None:
         # Konversi BGR (OpenCV) ke RGB (PIL)
         img_rgb = cv2.cvtColor(img_bgr, cv2.COLOR_BGR2RGB)
         img_pil = Image.fromarray(img_rgb)
         
-        # Preprocessing standar ConvNeXt
+        # Preprocessing standar ConvNeXt (biasanya timm menggunakan standard ImageNet norm)
         preprocess = transforms.Compose([
             transforms.Resize(256),
             transforms.CenterCrop(224),
